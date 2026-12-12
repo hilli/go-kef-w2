@@ -165,6 +165,7 @@ func (ui *playerLayoutUI) paletteCommands(m *playerModel) []playerPaletteCommand
 		commands = append(commands, playerPaletteCommand{id, label, shortcut, disabled, run})
 	}
 	navigate := func(pane string) {
+		ui.setFullNowPlaying(false)
 		ui.pane = pane
 		ui.focus.Set(pane)
 	}
@@ -194,23 +195,26 @@ func (ui *playerLayoutUI) paletteCommands(m *playerModel) []playerPaletteCommand
 	add("queue", "Queue: focus", "Q", true, "", func() { navigate(ModeQueue) })
 	add("details", "Details: focus", "i", true, "", func() { navigate(playerPaneDetails) })
 	add("sources", "Sources: focus", "Alt+1 (default)", true, "", func() { navigate(playerPaneSources) })
-	add("help", "Help: keyboard shortcuts", "?", true, "", func() {
-		ui.help = true
-		ui.focus.Push("help")
+	add("now-playing", "Now Playing: toggle full screen", playerNowPlayingKey, true, "", func() {
+		ui.setFullNowPlaying(!ui.fullNowPlaying)
 	})
-	add("panes", "Layout: pane arrangement", "p", true, "", func() {
+	add("help", "Help: keyboard shortcuts", "?", true, "", ui.openHelp)
+	openPaneMenu := func() {
+		ui.setFullNowPlaying(false)
 		ui.menu = true
 		ui.focus.Push("pane-menu")
+	}
+	add("panes", "Layout: pane arrangement", "p", true, "", openPaneMenu)
+	add("zoom", "Layout: toggle focused pane zoom", "z", true, "", func() {
+		ui.setFullNowPlaying(false)
+		ui.zoomPane()
 	})
-	add("zoom", "Layout: toggle focused pane zoom", "z", true, "", ui.zoomPane)
 	add("move-pane", "Layout: move focused pane", "p then m", true, "", func() {
-		ui.menu = true
-		ui.focus.Push("pane-menu")
+		openPaneMenu()
 		ui.startMode(playerLayoutMove)
 	})
 	add("resize-pane", "Layout: resize focused pane", "p then r", true, "", func() {
-		ui.menu = true
-		ui.focus.Push("pane-menu")
+		openPaneMenu()
 		ui.startMode(playerLayoutResize)
 	})
 	add("reset-layout", "Layout: reset saved arrangement", "p then R", true, "", func() {
@@ -220,6 +224,7 @@ func (ui *playerLayoutUI) paletteCommands(m *playerModel) []playerPaletteCommand
 	add("swap-bottom", "Layout: swap Now Playing and Volume", "p then b", true, "", ui.swapBottomPanes)
 	if ui.layout == playerDiscoveryBrowser {
 		add("dock-queue", "Layout: dock or undock queue", "p then d", true, "", func() {
+			ui.setFullNowPlaying(false)
 			ui.toggleQueueDock()
 			ui.focus.Set(ui.pane)
 		})
@@ -263,8 +268,10 @@ func (ui *playerLayoutUI) paletteCommands(m *playerModel) []playerPaletteCommand
 		discover("open", "Discover: open or play selected result", "Enter (Discover)",
 			browsable || (selected && p.service != playerDiscoveryUPnP && p.writeReady),
 			"Select a browsable result or a playable radio/podcast with fresh speaker status.", tea.KeyEnter)
-		discover("enqueue", "UPnP: enqueue selected track", "e (Discover)", playerDiscoveryCanEnqueue(p, p.selection),
-			"Select a UPnP track and wait for fresh speaker status.", 'e')
+		discover("back", "Discover: back to previous list", "b / Backspace (Discover)", p.canBack,
+			"No previous discovery list.", tea.KeyBackspace)
+		discover("enqueue", "Discover: enqueue selected episode or track", "e (Discover)", playerDiscoveryCanEnqueue(p, p.selection),
+			"Select a podcast episode or UPnP track and wait for fresh speaker status.", 'e')
 		discover("favorite", "Discover: add selected favorite", "f (Discover)", selected && p.service != playerDiscoveryUPnP && p.writeReady,
 			"Select a radio/podcast result and wait for fresh speaker status.", 'f')
 		discover("unfavorite", "Discover: remove selected favorite", "F (Discover)", selected && p.service != playerDiscoveryUPnP && p.writeReady,
@@ -281,6 +288,7 @@ func (ui *playerLayoutUI) paletteCommands(m *playerModel) []playerPaletteCommand
 			action              playerControlAction
 		}{
 			{"play-pause", "Playback: play or pause", "Space", playerControlPlayPause},
+			{string(playerControlStop), "Playback: stop (restore saved radio queue)", "X", playerControlStop},
 			{"previous", "Playback: previous track", "[", playerControlPrevious},
 			{"playback-next", "Playback: next track", "]", playerControlNext},
 			{"playback-seek-back", "Playback: seek backward", ",", playerControlSeekBackward},

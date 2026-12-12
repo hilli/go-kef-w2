@@ -48,11 +48,15 @@ func playerModalLayer(id string, content bloom.Child) bloom.LayerNode {
 		Anchor(bloom.Center, bloom.Center)
 }
 
-//nolint:gocyclo // Composes the independent overlays and status states.
-func (ui *playerLayoutUI) view(m *playerModel) tea.View {
-	if m.width < 1 || m.height < 1 {
-		return tea.View{AltScreen: true}
+func playerStatusRows(lines []string) int {
+	rows := 0
+	for _, line := range lines {
+		rows += strings.Count(line, "\n") + 1
 	}
+	return rows
+}
+
+func (ui *playerLayoutUI) workspaceHeader(m *playerModel) []bloom.Child {
 	header := "KEF PLAYER"
 	var headerExtra []string
 	if m.target != nil {
@@ -98,57 +102,101 @@ func (ui *playerLayoutUI) view(m *playerModel) tea.View {
 			return ui.takeOutbound()
 		}))),
 	)
-	tooSmall := m.width < 60 || m.height < 18
-	var body bloom.Child
-	if tooSmall {
-		body = bloom.Text("Terminal too small: minimum 60 × 18. q quit · m mute · S speaker")
-	} else {
-		body = ui.panes(m)
+	children := []bloom.Child{bloom.Fixed(1, headerRow)}
+	for _, line := range headerExtra {
+		children = append(children, bloom.Fixed(1, bloom.Text(line)))
 	}
-	var status []string
-	snapshot := ui.confirmedSnapshot(m)
-	if snapshot != nil {
-		source := string(snapshot.Data.Source)
-		switch snapshot.Data.Source {
-		case kefw2.SourceTV, kefw2.SourceOptical, kefw2.SourceCoaxial, kefw2.SourceAux, kefw2.SourceUSB:
-			if snapshot.Data.Playback == nil || snapshot.Data.Playback.Track == nil {
-				source += " / external audio"
-			}
+	if ui.layout == playerDiscoveryBrowser && ui.discovery != nil {
+		children = append(children, bloom.Fixed(1, ui.discoverySearch()))
+	}
+	return children
+}
+
+func (ui *playerLayoutUI) workspaceView(m *playerModel, status []string, state playerControlsUIState) bloom.Child {
+	if ui.fullNowPlaying {
+		now := ui.transportView(m, status, state, false)
+		return bloom.Column(bloom.Fill(now).ID(playerNowPlayingScope).Scope())
+	}
+	if m.width < 60 || m.height < 18 {
+		return ui.smallView(m, status)
+	}
+	metadataWidth := m.width - playerBottomVolumeWidth(m.width) - 2
+	showArtwork := ui.artwork.image != nil && m.height >= 24 &&
+		metadataWidth >= 32+playerArtworkWidth+playerArtworkGap
+	if showArtwork {
+		metadataWidth -= playerArtworkWidth + playerArtworkGap
+	}
+	dockStatus := ui.transportStatus(metadataWidth, status, state)
+	if !ui.artwork.retryAt.IsZero() {
+		dockStatus = append(dockStatus, "Cover art unavailable")
+	}
+	statusRows := playerStatusRows(dockStatus)
+	volumeRows := playerStatusRows(playerVolumeProblems(state, playerBottomVolumeWidth(m.width)-2))
+	maxDockHeight := max(7, m.height/3)
+	if state.err != nil || state.volumeErr != nil || state.maximumErr != nil || ui.controlReason != "" {
+		maxDockHeight = max(maxDockHeight, m.height/2)
+	}
+	minDockHeight := 6
+	if showArtwork {
+		minDockHeight = 8
+	}
+	dockHeight := max(minDockHeight, min(maxDockHeight, max(statusRows+2, volumeRows+4)+2))
+	dock := ui.transportView(m, dockStatus, state, showArtwork)
+	help := playerHint("Tab focus · / search · Ctrl+P commands · ? help · q quit").
+		ID("help-open").Focusable().On(on.Click(func() tea.Cmd {
+		ui.openHelp()
+		return nil
+	}))
+	children := append(ui.workspaceHeader(m), bloom.Fill(ui.panes(m)), bloom.Fixed(dockHeight, dock), bloom.Fixed(1, help))
+	return bloom.Column(children...)
+}
+
+func playerPlaybackStatus(snapshot *statusSnapshot) []string {
+	if snapshot == nil {
+		return []string{"Waiting for speaker status"}
+	}
+	source := string(snapshot.Data.Source)
+	switch snapshot.Data.Source {
+	case kefw2.SourceTV, kefw2.SourceOptical, kefw2.SourceCoaxial, kefw2.SourceAux, kefw2.SourceUSB:
+		if snapshot.Data.Playback == nil || snapshot.Data.Playback.Track == nil {
+			source += " / external audio"
 		}
-		power := string(snapshot.Data.Power)
-		if power == "" {
-			power = "unknown"
-		}
-		status = append(status, fmt.Sprintf("INPUT %s | POWER %s", source, power))
-		var playback, progress, track string
-		var metadata []string
-		for _, line := range appendWatchPlayback(nil, snapshot) {
-			switch {
-			case strings.HasPrefix(line, "Playback: "):
-				playback = line
-			case strings.HasPrefix(line, "Progress: "):
-				progress = line
-			case strings.HasPrefix(line, "Track: "):
-				track = line
-			default:
-				metadata = append(metadata, line)
-			}
-		}
-		if track != "" {
-			status = append(status, track)
-		}
+	}
+	power := string(snapshot.Data.Power)
+	if power == "" {
+		power = "unknown"
+	}
+	status := []string{fmt.Sprintf("INPUT %s | POWER %s", source, power)}
+	var playback, progress, track string
+	var metadata []string
+	for _, line := range appendWatchPlayback(nil, snapshot) {
 		switch {
-		case playback != "" && progress != "":
-			status = append(status, playback+" | "+progress)
-		case playback != "":
-			status = append(status, playback)
-		case progress != "":
-			status = append(status, progress)
+		case strings.HasPrefix(line, "Playback: "):
+			playback = line
+		case strings.HasPrefix(line, "Progress: "):
+			progress = line
+		case strings.HasPrefix(line, "Track: "):
+			track = line
+		default:
+			metadata = append(metadata, line)
 		}
-		status = append(status, metadata...)
-	} else {
-		status = append(status, "Waiting for speaker status")
 	}
+	if track != "" {
+		status = append(status, track)
+	}
+	switch {
+	case playback != "" && progress != "":
+		status = append(status, playback+" | "+progress)
+	case playback != "":
+		status = append(status, playback)
+	case progress != "":
+		status = append(status, progress)
+	}
+	return append(status, metadata...)
+}
+
+func (ui *playerLayoutUI) nowPlayingStatus(m *playerModel) []string {
+	status := playerPlaybackStatus(ui.confirmedSnapshot(m))
 	if m.readErr != nil {
 		age := ""
 		if !m.lastSuccess.IsZero() {
@@ -175,51 +223,26 @@ func (ui *playerLayoutUI) view(m *playerModel) tea.View {
 	for i := range status {
 		status[i] = watchText(status[i])
 	}
-	state := ui.controlsStateForView(m)
-	dockStatus := ui.transportStatus(m, status, state)
-	statusRows := 0
-	for _, line := range dockStatus {
-		statusRows += strings.Count(line, "\n") + 1
+	return status
+}
+
+//nolint:gocyclo // Composes the independent overlays and status states.
+func (ui *playerLayoutUI) view(m *playerModel) tea.View {
+	if m.width < 1 || m.height < 1 {
+		return tea.View{AltScreen: true}
 	}
-	volumeRows := 0
-	for _, line := range playerVolumeProblems(state, playerBottomVolumeWidth(m.width)-2) {
-		volumeRows += strings.Count(line, "\n") + 1
-	}
-	maxDockHeight := max(7, m.height/3)
-	if state.err != nil || state.volumeErr != nil || state.maximumErr != nil || ui.controlReason != "" {
-		maxDockHeight = max(maxDockHeight, m.height/2)
-	}
-	dockHeight := max(6, min(maxDockHeight, max(statusRows+2, volumeRows+4)+2))
-	dock := ui.transportView(m, dockStatus, state)
-	help := playerHint("Tab focus · / search · Ctrl+P commands · ? help · q quit").
-		ID("help-open").Focusable().On(on.Click(func() tea.Cmd {
-		ui.cancelPointerInteractions()
-		ui.help = true
-		ui.focus.Push("help")
-		return nil
-	}))
-	children := []bloom.Child{bloom.Fixed(1, headerRow)}
-	for _, line := range headerExtra {
-		children = append(children, bloom.Fixed(1, bloom.Text(line)))
-	}
-	if ui.layout == playerDiscoveryBrowser && ui.discovery != nil {
-		children = append(children, bloom.Fixed(1, ui.discoverySearch()))
-	}
-	children = append(children, bloom.Fill(body), bloom.Fixed(dockHeight, dock), bloom.Fixed(1, help))
-	var tree bloom.Child = bloom.Column(children...)
-	if tooSmall {
-		tree = ui.smallView(m, status)
-	}
-	content := tree
+	content := ui.workspaceView(m, ui.nowPlayingStatus(m), ui.controlsStateForView(m))
 	if ui.help {
 		text := "PLAYER HELP\nTab / Shift+Tab: focus · Alt+1/2/3: panes\n" +
 			"S: speaker · s: input · /: search · Q: queue · i: details\n" +
-			"+/-: volume · m: mute · Space: play/pause · [ ]: previous/next · , .: seek\n" +
+			"n: full-screen Now Playing · n/Esc: return to layout\n" +
+			"+/-: volume · m: mute · Space: play/pause · X: stop · [ ]: previous/next · , .: seek\n" +
 			"p: pane menu (b swaps bottom panes) · z: zoom · arrows: navigate\n" +
 			"Queue: Ctrl+k up · Ctrl+j down · Enter play · Del remove\n" +
 			"Queue recovery: r reload · review order · a acknowledge\n" +
 			"Settings: Ctrl+, or click Settings · speaker/input, library, layout\n" +
 			"Commands: Ctrl+Shift+P (enhanced terminals) · Ctrl+P fallback\n" +
+			"Discover: e queue podcast/UPnP · b/Backspace back\n" +
 			"UPnP: u use server · I build/refresh index · x cancel indexing\n" +
 			"Drag :: titles within a row · Esc: cancel · q: quit"
 		content = bloom.Overlay(content, playerModalLayer("help", bloom.Text(text)))
@@ -285,11 +308,15 @@ func (ui *playerLayoutUI) view(m *playerModel) tea.View {
 			}
 			if confirmation.clearsQueue {
 				dialogChildren = append(dialogChildren,
-					bloom.Fixed(1, bloom.Text("WARNING: this radio action clears the active queue.")))
+					bloom.Fixed(1, bloom.Text("Save the active queue before radio; Stop restores it without playing.")))
+			}
+			confirmLabel := "Confirm"
+			if confirmation.clearsQueue {
+				confirmLabel = "Save & play"
 			}
 			dialogChildren = append(dialogChildren,
 				bloom.Fixed(1, bloom.Row(
-					bloom.Fixed(12, bloom.Text(playerConfirmationLabel("Confirm", ui.discoveryAccept)).
+					bloom.Fixed(16, bloom.Text(playerConfirmationLabel(confirmLabel, ui.discoveryAccept)).
 						Style(playerButtonStyle(ui.discoveryAccept, true)).ID("discovery-confirm-yes").On(on.Click(func() tea.Cmd {
 						return playerScopedCmd(p.generation, playerMessage(playerDiscoveryConfirmMsg{
 							generation: p.generation, request: confirmation.request, accept: true,
@@ -329,6 +356,7 @@ func (ui *playerLayoutUI) view(m *playerModel) tea.View {
 	view.AltScreen = true
 	view.ReportFocus = true
 	view.KeyboardEnhancements.ReportAlternateKeys = true
+	ui.placeArtwork(m, &view)
 	return view
 }
 

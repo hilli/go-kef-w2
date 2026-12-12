@@ -338,6 +338,7 @@ func TestPlayerCLIValidationAndCompletion(t *testing.T) {
 		{"player"},
 		{"player", "--layout", playerListeningDesk},
 		{"player", "--layout", playerDiscoveryBrowser},
+		{"player", "--image-protocol", "kitty"},
 	} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
 			stdout, stderr, err := runCLI(t, home, config, args...)
@@ -359,6 +360,7 @@ func TestPlayerCLIValidationAndCompletion(t *testing.T) {
 	}{
 		{[]string{"--speaker", "127.0.0.1:1", "player", "--layout", "other"}, "invalid player layout"},
 		{[]string{"--speaker", "127.0.0.1:1", "player", "extra"}, "unknown command"},
+		{[]string{"--speaker", "127.0.0.1:1", "player", "--image-protocol", "png"}, "invalid image protocol"},
 	} {
 		stdout, stderr, err := runCLI(t, home, invalidConfig, tt.args...)
 		requireCLIFailure(t, stdout, stderr, err, tt.want)

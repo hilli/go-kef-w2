@@ -25,7 +25,8 @@ func (ui *playerLayoutUI) smallView(m *playerModel, status []string) bloom.Child
 	quit := bloom.Text("[Quit]").ID("small-quit").On(on.Click(func() tea.Cmd { return tea.Quit }))
 	return bloom.Column(
 		bloom.Fixed(1, bloom.Text("Terminal too small: minimum 60 × 18")),
-		bloom.Fixed(1, bloom.Row(bloom.Fixed(7, mute), bloom.Fixed(7, quit), bloom.Fill(bloom.Text("m mute · q quit")))),
+		bloom.Fixed(1, bloom.Row(bloom.Fixed(7, mute), bloom.Fixed(7, quit),
+			bloom.Fill(bloom.Text("n now playing · m mute · q quit")))),
 		bloom.Fill(bloom.Text(strings.Join(status, "\n"))),
 	)
 }

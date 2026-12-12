@@ -74,6 +74,7 @@ func (ui *playerLayoutUI) activateSetting(m *playerModel, index int) {
 		ui.openLibrarySettings(m)
 	case 3:
 		ui.closeSettings()
+		ui.setFullNowPlaying(false)
 		ui.menu = true
 		ui.focus.Push("pane-menu")
 	case 4:

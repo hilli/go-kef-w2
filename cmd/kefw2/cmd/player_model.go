@@ -345,7 +345,7 @@ func (m *playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, m.updateMessage(msg.message)
-	case watchUpdate, playerMaxVolumeResult, playerInfoResult, playerSessionFailure, playerStatusRefreshedResult:
+	case watchUpdate, playerMaxVolumeResult, playerInfoResult, playerSessionFailure, playerStatusRefreshedResult, playerArtworkResult:
 		// Speaker results must arrive through a generation-scoped envelope.
 		return m, nil
 	default:
@@ -354,6 +354,18 @@ func (m *playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *playerModel) updateMessage(msg tea.Msg) tea.Cmd {
+	cmd := m.routeMessage(msg)
+	switch msg.(type) {
+	case watchUpdate, playerStatusRefreshedResult, playerSessionFailure, playerControlsActionResult, playerControlsRefreshResult:
+		if m.ui != nil {
+			// Compare with the same snapshot used for Now Playing, after controls have reconciled it.
+			return tea.Batch(cmd, m.ui.artwork.sync(m))
+		}
+	}
+	return cmd
+}
+
+func (m *playerModel) routeMessage(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case watchUpdate:
 		m.acceptWatchUpdate(msg)

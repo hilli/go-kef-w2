@@ -23,6 +23,7 @@ const (
 	playerPaneDetails        = "details"
 	playerFocusSpeaker       = "speaker"
 	playerFocusPlayPause     = "play-pause"
+	playerFocusStop          = "transport-stop"
 	playerLayoutKeyBackspace = "backspace"
 	playerLayoutKeyDelete    = "delete"
 	playerLayoutKeyMoveDown  = "ctrl+j"
@@ -43,6 +44,7 @@ type playerLayoutUI struct {
 	preview             playerArrangement
 	pane                string
 	zoom                string
+	fullNowPlaying      bool
 	menu                bool
 	help                bool
 	settings            bool
@@ -66,6 +68,7 @@ type playerLayoutUI struct {
 	invalid             bool
 	reduced             bool
 	notices             []playerNoticeMsg
+	artwork             playerArtwork
 	queue               *playerQueueUI
 	discovery           *playerDiscoveryUI
 	controls            *playerControlsUI
@@ -156,6 +159,10 @@ func (ui *playerLayoutUI) extension() playerExtension {
 		}
 		ui.queueDrag = nil
 		ui.cancel()
+		ui.artwork.clear()
+	}, stop: func(*playerModel) []<-chan struct{} {
+		ui.artwork.clear()
+		return nil
 	}}
 }
 
@@ -173,6 +180,12 @@ func (ui *playerLayoutUI) update(m *playerModel, msg tea.Msg) (tea.Cmd, bool) {
 		ui.closeQueueClear()
 	}
 	switch msg := msg.(type) {
+	case playerArtworkResult:
+		ui.artwork.accept(msg)
+		return ui.root.Update(msg), true
+	case playerSessionStoppedMsg:
+		ui.artwork.clear()
+		return nil, false
 	case playerNoticeMsg:
 		ui.notices = append(ui.notices, msg)
 		return nil, true
@@ -349,7 +362,7 @@ func (ui *playerLayoutUI) key(m *playerModel, key tea.KeyPressMsg) bool {
 			ui.focus.Pop()
 			return true
 		}
-		if ui.zoom != "" {
+		if !ui.fullNowPlaying && ui.zoom != "" {
 			ui.zoom = ""
 			return true
 		}
@@ -404,6 +417,13 @@ func (ui *playerLayoutUI) key(m *playerModel, key tea.KeyPressMsg) bool {
 			}
 		}
 		return true
+	}
+	if key.String() == playerNowPlayingKey || (key.Code == tea.KeyEnter && ui.focus.Is(playerNowPlayingToggle)) {
+		ui.setFullNowPlaying(!ui.fullNowPlaying)
+		return true
+	}
+	if ui.fullNowPlaying {
+		return ui.fullNowPlayingKey(m, key)
 	}
 	if key.Code == tea.KeyEnter && ui.focus.Is(playerFocusSpeaker) {
 		m.openSpeakerChooser()
@@ -468,9 +488,7 @@ func (ui *playerLayoutUI) key(m *playerModel, key tea.KeyPressMsg) bool {
 		ui.openSettings()
 		return true
 	case "?":
-		ui.cancelPointerInteractions()
-		ui.help = true
-		ui.focus.Push("help")
+		ui.openHelp()
 		return true
 	case "/":
 		if ui.discovery != nil && ui.discovery.presentation().searchable() {
@@ -502,8 +520,10 @@ func (ui *playerLayoutUI) key(m *playerModel, key tea.KeyPressMsg) bool {
 			}
 			ids = append(ids, "service-radio", "service-podcast", "service-upnp")
 		}
+		ids = append(ids, playerNowPlayingToggle)
 		if ui.controls != nil {
-			ids = append(ids, string(playerControlPrevious), playerFocusPlayPause, "transport-next", "seek-back", "seek-next")
+			ids = append(ids, string(playerControlPrevious), playerFocusPlayPause, playerFocusStop,
+				"transport-next", "seek-back", "seek-next")
 			state := ui.controls.State()
 			if state.err != nil {
 				ids = append(ids, "controls-dismiss")
@@ -552,6 +572,48 @@ func (ui *playerLayoutUI) key(m *playerModel, key tea.KeyPressMsg) bool {
 		}
 	}
 	return false
+}
+
+func (ui *playerLayoutUI) openHelp() {
+	ui.cancelPointerInteractions()
+	ui.help = true
+	ui.focus.Push("help")
+}
+
+func (ui *playerLayoutUI) setFullNowPlaying(full bool) {
+	if ui.fullNowPlaying == full {
+		return
+	}
+	ui.cancelPointerInteractions()
+	ui.fullNowPlaying = full
+	if full {
+		ui.focus.Push(playerNowPlayingScope)
+		ui.focus.Set(playerNowPlayingToggle)
+	} else {
+		ui.focus.Pop()
+	}
+}
+
+func (ui *playerLayoutUI) fullNowPlayingKey(m *playerModel, key tea.KeyPressMsg) bool {
+	switch key.String() {
+	case KeyEsc:
+		if len(ui.notices) > 0 {
+			ui.notices = ui.notices[1:]
+		} else {
+			ui.setFullNowPlaying(false)
+		}
+	case "?":
+		ui.openHelp()
+	case "ctrl+,":
+		ui.openSettings()
+	case playerLayoutKeyTab:
+		ui.focus.Next(ui.root.Frame())
+	case playerLayoutKeyShiftTab:
+		ui.focus.Prev(ui.root.Frame())
+	default:
+		return ui.controls != nil && ui.controlsKey(m, key)
+	}
+	return true
 }
 
 func playerConfirmationKey(key tea.KeyPressMsg, accept *bool) (bool, bool) {
@@ -662,6 +724,9 @@ func (ui *playerLayoutUI) controlsKey(m *playerModel, key tea.KeyPressMsg) bool 
 		case playerFocusPlayPause:
 			ui.sendTransport(generation, playerControlPlayPause)
 			return true
+		case playerFocusStop:
+			ui.sendTransport(generation, playerControlStop)
+			return true
 		case "transport-next":
 			ui.sendTransport(generation, playerControlNext)
 			return true
@@ -711,6 +776,8 @@ func (ui *playerLayoutUI) controlsKey(m *playerModel, key tea.KeyPressMsg) bool 
 		ui.sendScoped(generation, playerVolumeKeyRequest{generation: generation, epoch: epoch, key: key.String()})
 	case " ", "space":
 		ui.sendTransport(generation, playerControlPlayPause)
+	case "X":
+		ui.sendTransport(generation, playerControlStop)
 	case "[":
 		ui.sendTransport(generation, playerControlPrevious)
 	case "]":

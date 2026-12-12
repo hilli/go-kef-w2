@@ -18,6 +18,7 @@ type playerControlAction string
 const (
 	playerControlMute         playerControlAction = "mute"
 	playerControlPlayPause    playerControlAction = "play/pause"
+	playerControlStop         playerControlAction = "stop"
 	playerControlPrevious     playerControlAction = "previous"
 	playerControlNext         playerControlAction = "next"
 	playerControlSeekBackward playerControlAction = "seek backward"
@@ -32,8 +33,9 @@ const (
 // playerControls owns an immutable copy of one speaker and serializes its
 // mutations. Reads and rate-limit waits never hold the mutation slot.
 type playerControls struct {
-	speaker   kefw2.KEFSpeaker
-	mutations chan struct{}
+	speaker    kefw2.KEFSpeaker
+	mutations  chan struct{}
+	radioQueue playerRadioQueue
 }
 
 func newPlayerControls(speaker *kefw2.KEFSpeaker) (*playerControls, error) {
@@ -137,6 +139,8 @@ func playerControlKey(action playerControlAction) (string, error) {
 		return "m", nil
 	case playerControlPlayPause:
 		return " ", nil
+	case playerControlStop:
+		return string(playerControlStop), nil
 	case playerControlPrevious:
 		return "p", nil
 	case playerControlNext:
@@ -160,6 +164,12 @@ func playerControlUnavailable(snapshot statusSnapshot, action playerControlActio
 		return errors.New("controls do not wake a standby speaker")
 	}
 	if action == playerControlMute {
+		return nil
+	}
+	if action == playerControlStop {
+		if snapshot.Data.Source != kefw2.SourceWiFi && snapshot.Data.Source != kefw2.SourceBluetooth {
+			return errors.New("stop requires a WiFi/Bluetooth source")
+		}
 		return nil
 	}
 	playback := snapshot.Data.Playback
@@ -300,11 +310,43 @@ func (c *playerControls) Perform(ctx context.Context, action playerControlAction
 	if source != snapshot.Data.Source {
 		return statusSnapshot{}, fmt.Errorf("source on %s changed while checking %s; try again", c.target(), action)
 	}
-	err = controlWatchPlayback(ctx, &speaker, snapshot, key)
+	if action == playerControlStop {
+		err = speaker.Stop(ctx)
+	} else {
+		err = controlWatchPlayback(ctx, &speaker, snapshot, key)
+	}
 	if err != nil {
 		return statusSnapshot{}, c.uncertain(string(action), err)
 	}
+	if action == playerControlStop && snapshot.Data.Source == kefw2.SourceWiFi &&
+		snapshot.Player.MediaRoles.AudioType == "audioBroadcast" {
+		if err := c.restoreRadioQueue(ctx, &speaker); err != nil {
+			return statusSnapshot{}, &playerMutationDispatchedError{Err: fmt.Errorf(
+				"Stop sent; queue recovery needs attention: %w", err)}
+		}
+	}
 	return c.readAfterMutation(ctx, &speaker, string(action))
+}
+
+func (c *playerControls) restoreRadioQueue(ctx context.Context, speaker *kefw2.KEFSpeaker) error {
+	for range 20 {
+		status, err := playerReadStatus(ctx, speaker)
+		if err != nil {
+			return err
+		}
+		if status.Data.Source != kefw2.SourceWiFi || status.Data.Power != kefw2.SpeakerStatusOn {
+			return errors.New("source or power changed after Stop; saved queue retained")
+		}
+		if playback := status.Data.Playback; playback != nil &&
+			playback.State != kefw2.PlayerStatePlaying && playback.State != kefw2.PlayerStatePaused {
+			client := kefw2.NewAirableClient(speaker, kefw2.WithContext(ctx))
+			return c.radioQueue.restore(ctx, client, speaker.IPAddress)
+		}
+		if err := playerDiscoveryWait(ctx, 250*time.Millisecond); err != nil {
+			return err
+		}
+	}
+	return errors.New("Stop was not confirmed; saved queue retained")
 }
 
 // SetSource is an explicit action and may wake the selected speaker. Callers

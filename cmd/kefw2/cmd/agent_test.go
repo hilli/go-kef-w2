@@ -185,6 +185,9 @@ func (f *cliFixture) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		if payload.Path == "playlists:pl/clear" {
 			f.rows["playlists:pq/getitems"] = `{"rowsCount":0,"rows":[]}`
 		}
+		if payload.Path == "player:player/control" && strings.Contains(string(*payload.Value), `"control":"stop"`) {
+			f.data["player:player/data"] = `[{"state":"stopped"}]`
+		}
 		if payload.Path == "playlists:pl/addexternalitems" {
 			if err := f.addQueueItems(*payload.Value); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)

@@ -81,7 +81,7 @@ func (ui *playerLayoutUI) discoveryKey(key tea.KeyPressMsg) bool {
 				generation: p.generation, request: request, offset: p.previousOffset,
 			})
 		}
-	case playerLayoutKeyBackspace:
+	case "b", playerLayoutKeyBackspace:
 		ui.sendScoped(p.generation, playerDiscoveryBackMsg{generation: p.generation, request: request})
 	case "f":
 		if p.service == playerDiscoveryUPnP || !p.writeReady {
@@ -98,9 +98,6 @@ func (ui *playerLayoutUI) discoveryKey(key tea.KeyPressMsg) bool {
 			generation: p.generation, request: request, index: index, add: false,
 		})
 	case "e":
-		if p.service != playerDiscoveryUPnP {
-			return true
-		}
 		if playerDiscoveryCanEnqueue(p, index) {
 			ui.sendScoped(p.generation, playerDiscoveryEnqueueMsg{generation: p.generation, request: request, index: index})
 		}
@@ -153,6 +150,22 @@ func (ui *playerLayoutUI) discoveryView(m *playerModel) bloom.Child {
 	if ui.layout == playerListeningDesk {
 		children = append(children, bloom.Fixed(1, ui.discoverySearch()))
 	}
+	titleRows := 0
+	var podcastTitle []bloom.Child
+	if p.state.page.title != "" {
+		label := "Browsing: "
+		if p.service == playerDiscoveryPodcast {
+			label = "Podcast: "
+		}
+		heading := bloom.Fixed(1, bloom.Text(label+watchText(p.state.page.title)).
+			Style(playerTitleStyle(ui.paneActive(playerPaneDiscover))).Truncate().ID("discovery-location"))
+		if p.service == playerDiscoveryPodcast {
+			podcastTitle = append(podcastTitle, heading)
+		} else {
+			children = append(children, heading)
+		}
+		titleRows = 1
+	}
 	children = append(children, playerDiscoveryStatusChildren(p)...)
 	card := ui.upnpSetupCard(p, "upnp-setup")
 	if len(card) > 1 {
@@ -162,8 +175,10 @@ func (ui *playerLayoutUI) discoveryView(m *playerModel) bloom.Child {
 	if !p.writeReady {
 		children = append(children, bloom.Fixed(1, bloom.Text("Writes disabled: awaiting fresh speaker status")))
 	}
-	children = append(children, bloom.Fixed(2, ui.discoveryActions(p)))
-	rows := max(1, m.height-max(3, m.height/3)-13-len(card))
+	children = append(children, bloom.Fixed(2, ui.discoveryActions(p)),
+		bloom.Fixed(1, bloom.Text("").ID("discovery-list-spacer")))
+	children = append(children, podcastTitle...)
+	rows := max(1, m.height-max(3, m.height/3)-14-len(card)-titleRows)
 	start := max(0, p.selection-rows+1)
 	for index := start; index < len(p.state.page.items) && index < start+rows; index++ {
 		item := p.state.page.items[index]
@@ -202,9 +217,12 @@ func (ui *playerLayoutUI) discoveryView(m *playerModel) bloom.Child {
 		children = append(children, bloom.Fixed(1, node))
 	}
 	children = append(children, bloom.Fill(bloom.Text("")))
-	help := "Enter play/open · f/F favorite · < > pages · v favorites"
+	help := "Enter play/open · b back · f/F favorite · < > pages"
+	if p.service == playerDiscoveryPodcast {
+		help = "Enter play/open · e queue · b back · < > pages"
+	}
 	if p.service == playerDiscoveryUPnP {
-		help = "Enter browse · e enqueue · < > pages · Settings library"
+		help = "Enter browse · e enqueue · b back · < > pages"
 	}
 	children = append(children, bloom.Fixed(1, playerHint(help)))
 	return bloom.Column(children...).On(on.Scroll(func(_, dy int) tea.Cmd {
@@ -333,10 +351,10 @@ func (ui *playerLayoutUI) discoveryActions(p playerDiscoveryPresentation) bloom.
 	if p.canRetry {
 		retry = playerDiscoveryRetryMsg{generation: gen, request: request}
 	}
-	queueLabel := "[Queue -]"
+	queueLabel := "[e Queue -]"
 	var enqueue tea.Msg
 	if playerDiscoveryCanEnqueue(p, index) {
-		queueLabel = "[Queue]"
+		queueLabel = "[e Queue]"
 		enqueue = playerDiscoveryEnqueueMsg{generation: gen, request: request, index: index}
 	}
 	first := make([]bloom.Child, 0, 4)
@@ -352,11 +370,15 @@ func (ui *playerLayoutUI) discoveryActions(p playerDiscoveryPresentation) bloom.
 				return ui.takeOutbound()
 			}))))
 	}
+	var back tea.Msg
+	if p.canBack {
+		back = playerDiscoveryBackMsg{generation: gen, request: request}
+	}
 	return bloom.Column(
 		bloom.Fixed(1, bloom.Row(append(first, button(queueLabel, enqueue))...)),
 		bloom.Fixed(1, bloom.Row(
 			button("[<]", previous), button("[>]", next),
-			button("[Back]", playerDiscoveryBackMsg{generation: gen, request: request}),
+			button("[b Back]", back),
 			button("[Favs]", favorites),
 			button("[Retry read]", retry),
 		)),
@@ -364,11 +386,11 @@ func (ui *playerLayoutUI) discoveryActions(p playerDiscoveryPresentation) bloom.
 }
 
 func playerDiscoveryCanEnqueue(p playerDiscoveryPresentation, index int) bool {
-	if !p.writeReady || p.service != playerDiscoveryUPnP || index < 0 || index >= len(p.state.page.items) {
+	if !p.writeReady || index < 0 || index >= len(p.state.page.items) {
 		return false
 	}
 	item := p.state.page.items[index]
-	return item.Type == kefw2.ContentTypeAudio && playerDiscoveryUPnPPath(item.Path)
+	return playerDiscoveryCanEnqueueItem(p.service, item)
 }
 
 func playerDiscoveryIsBrowsable(p playerDiscoveryPresentation, item kefw2.ContentItem) bool {

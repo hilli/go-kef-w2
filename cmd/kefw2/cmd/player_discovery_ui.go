@@ -102,6 +102,7 @@ type playerDiscoveryPresentation struct {
 	state          playerDiscoveryState
 	selection      int
 	hasPrevious    bool
+	canBack        bool
 	previousOffset int
 	canRetry       bool
 	confirmation   *playerDiscoveryConfirmation
@@ -176,6 +177,7 @@ type playerDiscoveryUI struct {
 	actionRequest playerDiscoveryRequestID
 	actionID      uint64
 	factory       playerDiscoveryUIFactory
+	radioQueue    playerRadioQueue
 	library       playerUPnPLibrary
 	upnp          playerUPnPSetup
 
@@ -204,7 +206,8 @@ func (ui *playerDiscoveryUI) presentation() playerDiscoveryPresentation {
 	presentation := playerDiscoveryPresentation{
 		service: ui.service, target: ui.target, hasTarget: ui.hasTarget, generation: ui.generation, query: ui.query,
 		state: ui.state, selection: ui.selection, busy: ui.busy, canRetry: ui.canRetry(), writeReady: ui.writeReady(),
-		upnp: ui.upnp.presentation(),
+		upnp:    ui.upnp.presentation(),
+		canBack: len(ui.history) > 0,
 	}
 	presentation.state.page = playerDiscoveryCopyPage(ui.state.page)
 	if ui.state.hasPage && !ui.state.stale {
@@ -252,7 +255,7 @@ func (ui *playerDiscoveryUI) update(m *playerModel, msg tea.Msg) (tea.Cmd, bool)
 	case playerDiscoveryFavoritesMsg:
 		return ui.favorites(), true
 	case playerDiscoveryPlayMsg:
-		return ui.play(msg.index), true
+		return ui.play(m, msg.index), true
 	case playerDiscoveryConfirmMsg:
 		return ui.confirm(msg.accept), true
 	case playerDiscoveryFavoriteMsg:
@@ -592,6 +595,9 @@ func (ui *playerDiscoveryUI) browse(index int) tea.Cmd {
 		return nil
 	}
 	ui.history = history
+	if ui.service == playerDiscoveryPodcast && playerDiscoveryEpisodesFolder(item) && ui.state.page.title != "" {
+		item.Title = ui.state.page.title
+	}
 	ui.clearSelection()
 	return ui.load(playerDiscoveryUIReadRequest{
 		kind: playerDiscoveryBrowsePage, service: ui.service, item: &item, limit: playerDiscoveryDefaultPageSize,
@@ -644,7 +650,7 @@ func (ui *playerDiscoveryUI) page(offset int) tea.Cmd {
 		kind: page.kind, service: page.service, query: page.query, offset: offset, limit: page.limit,
 	}
 	if page.kind == playerDiscoveryBrowsePage && page.path != playerDiscoveryUPnPRootPath {
-		request.item = &kefw2.ContentItem{Type: kefw2.ContentTypeContainer, Path: page.path}
+		request.item = &kefw2.ContentItem{Type: kefw2.ContentTypeContainer, Path: page.path, Title: page.title}
 	}
 	ui.clearSelection()
 	return ui.load(request)
@@ -788,7 +794,7 @@ func (ui *playerDiscoveryUI) selected(index int, action string) (kefw2.ContentIt
 	return item, true
 }
 
-func (ui *playerDiscoveryUI) play(index int) tea.Cmd {
+func (ui *playerDiscoveryUI) play(m *playerModel, index int) tea.Cmd {
 	item, ok := ui.selected(index, "play")
 	if !ok {
 		return nil
@@ -802,6 +808,9 @@ func (ui *playerDiscoveryUI) play(index int) tea.Cmd {
 		if !playerDiscoveryPlayableRadio(item) {
 			ui.reject("play", errors.New("only a radio station can be played"))
 			return nil
+		}
+		if !playerRadioQueueNeedsConfirmation(m) {
+			return ui.startAction(playerDiscoveryUIPlay, item, false)
 		}
 		ui.confirmation = &playerDiscoveryConfirmation{
 			target: ui.target, action: playerDiscoveryUIActionName("play radio", item), item: item,
@@ -818,6 +827,14 @@ func (ui *playerDiscoveryUI) play(index int) tea.Cmd {
 		ui.reject("play", errors.New("direct playback is unsupported for this service"))
 		return nil
 	}
+}
+
+func playerRadioQueueNeedsConfirmation(m *playerModel) bool {
+	if m.ui == nil || m.ui.queue == nil {
+		return false
+	}
+	state := m.ui.queue.state()
+	return state.Ready && state.Generation == m.generation && state.Snapshot != nil && len(state.Items) > 0
 }
 
 func (ui *playerDiscoveryUI) confirm(accept bool) tea.Cmd {
@@ -867,8 +884,8 @@ func (ui *playerDiscoveryUI) enqueue(index int) tea.Cmd {
 	if !ok {
 		return nil
 	}
-	if ui.service != playerDiscoveryUPnP || item.Type != kefw2.ContentTypeAudio || !playerDiscoveryUPnPPath(item.Path) {
-		ui.reject("enqueue", errors.New("only an exact UPnP audio track can be enqueued"))
+	if !playerDiscoveryCanEnqueueItem(ui.service, item) {
+		ui.reject("enqueue", errors.New("only podcast episodes or exact UPnP audio tracks can be enqueued"))
 		return nil
 	}
 	return ui.startAction(playerDiscoveryUIEnqueue, item, false)
@@ -927,6 +944,7 @@ func (ui *playerDiscoveryUI) startAction(kind playerDiscoveryUIAction, item kefw
 	ui.actionID++
 	id, request, generation, epoch := ui.actionID, ui.state.request, ui.generation, ui.writeEpoch
 	target, service, factory, permit := ui.target, ui.service, ui.factory, ui.writePermit
+	radioQueue := ui.radioQueue
 	item = playerDiscoveryCopyItem(item)
 	ui.busy = true
 	ui.actionRequest = request
@@ -945,6 +963,12 @@ func (ui *playerDiscoveryUI) startAction(kind playerDiscoveryUIAction, item kefw
 		tracked := &playerDiscoveryUIMutation{playerDiscoveryUIClient: client, source: source, ctx: ctx, permit: permit}
 		switch kind {
 		case playerDiscoveryUIPlay:
+			if service == playerDiscoveryRadio {
+				if err := playerDiscoverySaveRadioQueue(ctx, radioQueue, client, target); err != nil {
+					result.err = err
+					return result
+				}
+			}
 			result.err = playerDiscoveryPlay(ctx, tracked, tracked, service, item)
 		case playerDiscoveryUIFavorite:
 			result.err = playerDiscoveryFavorite(ctx, tracked, service, item, add)
@@ -967,6 +991,16 @@ func (ui *playerDiscoveryUI) startAction(kind playerDiscoveryUIAction, item kefw
 	// Completion is unscoped only so a retired dispatched write can produce a
 	// global uncertainty notice; it never carries old page or item state.
 	return command
+}
+
+func playerDiscoverySaveRadioQueue(
+	ctx context.Context, store playerRadioQueue, client playerDiscoveryUIClient, target playerSpeaker,
+) error {
+	queue, ok := client.(playerRadioQueueClient)
+	if !ok {
+		return errors.New("radio playback requires a queue backup client")
+	}
+	return store.save(ctx, queue, target.IPAddress)
 }
 
 func (ui *playerDiscoveryUI) actionResult(m *playerModel, result playerDiscoveryUIActionResult) tea.Cmd {

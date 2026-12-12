@@ -332,14 +332,36 @@ and keyboard hints are amber. Saved custom widths remain unchanged; `p`, then
 `R` restores the narrower default.
 
 The bottom row has separate **Now Playing** and **Volume** panes. Now Playing
-shows the actual input, playback details and transport controls; Volume holds
-the slider and mute control. Click a pane title or use Tab to focus its controls.
+shows the actual input, playback details and transport controls. When a track
+provides cover art and the terminal has room, Bubble Tea displays it using
+native graphics or colored cells. Detection picks Kitty graphics only in kitty
+and Ghostty; in other Kitty-capable terminals, such as Rex, pass
+`--image-protocol kitty` (also `iterm2`, `sixel`, `halfblocks`; default
+`auto`). Volume holds the slider and mute control.
+Click a pane title or use Tab to focus its controls.
+
+Press `n` or click **[n Full]** in Now Playing for full-screen cover art and
+track details in either layout. Playback and volume shortcuts still work.
+Press `n` or Esc to return to the previous layout and focus.
 
 Search stations or podcasts, open a series to browse episodes, or browse UPnP
 and add supported tracks to the active queue. Selecting a result previews it;
 playing a station or episode is explicit and can change playback. Radio play
-requires confirmation (`y` to confirm) and can switch to Wi-Fi and replace
-the queue. TV, Optical, Coaxial, Aux and USB show `external audio` when
+can switch to Wi-Fi and replace the queue. An empty queue needs no confirmation;
+a known non-empty queue offers **Save & play** (`y` confirms). Before playback,
+the player reads the queue again and saves its tracks and order to a private,
+per-speaker `radio-return-*.yaml` snapshot in the saved queues directory.
+If the queue cannot be saved for restoration, radio playback is canceled.
+Changing radio stations with an empty queue preserves the snapshot.
+
+Click **Stop**, press uppercase `X`, or select **Playback: stop** in Commands
+to stop a Wi-Fi/Bluetooth stream, including radio without pause support.
+Stopping radio restores its saved queue only if the active queue is still empty,
+without starting playback. Conflicts or uncertain restores retain the snapshot
+for recovery; `kefw2 queue saved` lists it. Explicit `queue load NAME` also starts
+playback, unlike the player's automatic restore. Snapshots survive player restarts
+and are isolated by speaker; playback position and shuffle/repeat are not saved.
+TV, Optical, Coaxial, Aux and USB show `external audio` when
 playback data is unavailable; transport/seek depend on the input and media. In
 the player, UPnP supports browsing, enqueueing and searching an indexed library,
 not favorites or direct playback from a result. Open **Settings → UPnP library**
@@ -360,13 +382,18 @@ select it in the queue and press Enter; enqueueing alone does not start playback
 | Settings | Click Settings or `Ctrl+,` where supported; arrows/Tab select, Enter opens/toggles, Esc returns/closes |
 | Command palette | `Ctrl+Shift+P`, or `Ctrl+P` fallback; type to fuzzy-filter actions, arrows select, Enter runs, Esc closes |
 | Panes | `p` opens Move, Resize, Zoom and Reset; `z` toggles zoom on the focused pane |
-| Playback / volume | Space toggles; `[` / `]` skip; `,` / `.` seek; `+` / `-` adjust volume; `m` toggles mute |
+| Full-screen Now Playing | `n` expands cover art and details; `n` or Esc returns |
+| Playback / volume | Space toggles; `X` stops; `[` / `]` skip; `,` / `.` seek; `+` / `-` adjust volume; `m` toggles mute |
 | Errors | `R` retries a failed volume change when offered; `D` dismisses control/volume errors |
 | Help / quit | `?`; `q` or Ctrl+C |
 
 Printable shortcuts apply outside text fields; pane and menu keys depend on
 focus. In Discover, `1` / `2` / `3` select Radio / Podcasts / UPnP, `<` / `>`
-page results, and `e` enqueues a supported UPnP track. `r` retries an offered
+page results, and `e` (or **Queue**) appends the selected podcast episode or
+supported UPnP track without starting playback. `b` / Backspace (or **Back**)
+returns to the previous discovery list. Opening a podcast skips a sole
+**Episodes** folder and keeps the show title above the episode list.
+`r` retries an offered
 failed discovery read, not a playback, favorite or enqueue action.
 
 In Discovery Browser, `Q` also returns from the queue to discovery. With queue

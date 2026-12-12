@@ -17,12 +17,16 @@ import (
 const (
 	playerBottomNowPlaying = "now-playing"
 	playerBottomVolume     = "volume"
+	playerNowPlayingKey    = "n"
+	playerNowPlayingScope  = "fullscreen-now-playing"
+	playerNowPlayingToggle = "now-playing-toggle"
 )
 
 func (ui *playerLayoutUI) bottomFocus() string {
 	id, _ := ui.focus.Current()
 	switch id {
-	case string(playerControlPrevious), playerFocusPlayPause, "transport-next", "seek-back", "seek-next", "controls-dismiss":
+	case string(playerControlPrevious), playerFocusPlayPause, playerFocusStop, "transport-next", "seek-back", "seek-next",
+		"controls-dismiss", playerNowPlayingToggle:
 		return playerBottomNowPlaying
 	case "mute", "volume", "volume-retry", "volume-dismiss":
 		return playerBottomVolume
@@ -79,7 +83,7 @@ func playerBottomVolumeWidth(width int) int {
 	return min(52, max(24, width/3+6))
 }
 
-func (ui *playerLayoutUI) transportStatus(m *playerModel, status []string, state playerControlsUIState) []string {
+func (ui *playerLayoutUI) transportStatus(width int, status []string, state playerControlsUIState) []string {
 	var problems []string
 	if state.err != nil {
 		problems = append(problems, "Control error: "+state.err.Error()+" (D dismiss)")
@@ -98,7 +102,7 @@ func (ui *playerLayoutUI) transportStatus(m *playerModel, status []string, state
 	for i := range status {
 		status[i] = watchText(status[i])
 		if playerProblemLine(status[i]) {
-			status[i] = ansi.Wordwrap(status[i], max(1, m.width-playerBottomVolumeWidth(m.width)-2), "")
+			status[i] = ansi.Wordwrap(status[i], max(1, width), "")
 		}
 	}
 	return status
@@ -118,15 +122,92 @@ func playerVolumeProblems(state playerControlsUIState, width int) []string {
 	return problems
 }
 
-func (ui *playerLayoutUI) transportView(m *playerModel, status []string, state playerControlsUIState) bloom.Child {
+func (ui *playerLayoutUI) transportView(m *playerModel, status []string, state playerControlsUIState, showArtwork bool) bloom.Child {
 	volumeWidth := playerBottomVolumeWidth(m.width)
-	if ui.controls == nil {
-		now := bloom.Column(bloom.Fixed(1, ui.bottomTitle(m, playerBottomNowPlaying, "NOW PLAYING", playerFocusPlayPause)),
-			bloom.Fill(playerStatusText(status).ID("transport")))
-		volume := bloom.Column(bloom.Fixed(1, ui.bottomTitle(m, playerBottomVolume, "VOLUME", "volume")),
-			bloom.Fill(bloom.Text("Volume unavailable")))
-		return ui.bottomRow(now, volume, volumeWidth)
+	nowWidth := m.width - volumeWidth - 2
+	var now []bloom.Child
+	if ui.fullNowPlaying {
+		nowWidth = m.width - 2
+		now = ui.fullNowPlayingContent(m, status, state)
+	} else {
+		now = ui.nowPlayingDockContent(m, status, showArtwork)
 	}
+	if ui.controls != nil {
+		playback, volume := ui.transportControls(m, state, nowWidth, volumeWidth)
+		now = append(now, bloom.Fixed(1, playback))
+		if !ui.fullNowPlaying {
+			return ui.bottomRow(bloom.Column(now...), volume, volumeWidth)
+		}
+	}
+	if ui.fullNowPlaying {
+		return ui.bottomFrame(playerBottomNowPlaying, bloom.Column(now...))
+	}
+	volume := bloom.Column(bloom.Fixed(1, ui.bottomTitle(m, playerBottomVolume, "VOLUME", "volume")),
+		bloom.Fill(bloom.Text("Volume unavailable")))
+	return ui.bottomRow(bloom.Column(now...), volume, volumeWidth)
+}
+
+func (ui *playerLayoutUI) nowPlayingDockContent(m *playerModel, status []string, showArtwork bool) []bloom.Child {
+	var metadata bloom.Child = playerStatusText(status).ID("transport")
+	if showArtwork {
+		metadata = bloom.Row(
+			bloom.Fill(metadata),
+			bloom.Fixed(playerArtworkWidth, bloom.Text("").ID(playerArtworkSlot)),
+		).Gap(playerArtworkGap)
+	}
+	return []bloom.Child{
+		bloom.Fixed(1, bloom.Row(
+			bloom.Fill(ui.bottomTitle(m, playerBottomNowPlaying, "NOW PLAYING", playerFocusPlayPause)),
+			ui.nowPlayingToggleButton("[n Full]"),
+		)),
+		bloom.Fill(metadata),
+	}
+}
+
+func (ui *playerLayoutUI) nowPlayingToggleButton(label string) bloom.Child {
+	return bloom.Fixed(ansi.StringWidth(label), bloom.Text(label).
+		Style(playerButtonStyle(ui.focus.Is(playerNowPlayingToggle), true)).
+		ID(playerNowPlayingToggle).Focusable().On(on.Click(func() tea.Cmd {
+		ui.setFullNowPlaying(!ui.fullNowPlaying)
+		return nil
+	})))
+}
+
+func (ui *playerLayoutUI) fullNowPlayingContent(m *playerModel, status []string, state playerControlsUIState) []bloom.Child {
+	width := m.width - 2
+	title := "NOW PLAYING"
+	if m.target != nil {
+		title += " | " + playerSpeakerHeader(m)
+	}
+	children := []bloom.Child{bloom.Fixed(1, bloom.Row(
+		bloom.Fill(bloom.Text(title).Style(playerTitleStyle(true)).Truncate()),
+		ui.nowPlayingToggleButton("[n Back]"),
+	))}
+	status = ui.transportStatus(width, status, state)
+	// The border, title and keyboard hint reserve four rows.
+	fixedHeight := 4
+	if ui.controls != nil {
+		fixedHeight++
+		status = append(status, playerVolumeLabel(state, ui.confirmedSnapshot(m)))
+		status = append(status, playerVolumeProblems(state, width)...)
+	}
+	statusHeight := min(playerStatusRows(status), max(3, m.height/3))
+	if ui.artwork.image != nil && width >= playerArtworkWidth && m.height-fixedHeight-statusHeight >= playerArtworkMinHeight {
+		children = append(children,
+			bloom.Fill(bloom.Text("").ID(playerArtworkSlot)),
+			bloom.Fixed(statusHeight, playerStatusText(status).ID("transport")))
+	} else {
+		if !ui.artwork.retryAt.IsZero() {
+			status = append(status, "Cover art unavailable")
+		}
+		children = append(children, bloom.Fill(playerStatusText(status).ID("transport")))
+	}
+	return append(children, bloom.Fixed(1, playerHint("n/Esc back · Space play/pause · X stop · +/- volume · ? help")))
+}
+
+func (ui *playerLayoutUI) transportControls(
+	m *playerModel, state playerControlsUIState, nowWidth, volumeWidth int,
+) (bloom.Child, bloom.Child) {
 	generation, epoch := m.generation, state.epoch
 	buttonWidth := 0
 	control := func(id, label string, message tea.Msg, action playerControlAction) bloom.Child {
@@ -161,7 +242,7 @@ func (ui *playerLayoutUI) transportView(m *playerModel, status []string, state p
 		})))
 	}
 	playLabel, seekBack, seekNext := "[Play/Pause]", "[Seek-]", "[Seek+]"
-	if m.width-volumeWidth-2 < 35 {
+	if nowWidth < 35 {
 		playLabel = "[Play]"
 		seekBack, seekNext = "[<10s]", "[10s>]"
 	}
@@ -173,19 +254,44 @@ func (ui *playerLayoutUI) transportView(m *playerModel, status []string, state p
 	playbackButtons = append(playbackButtons,
 		control(string(playerControlPrevious), "[<<]", playerTransportRequest{generation: generation, epoch: epoch, action: playerControlPrevious}, playerControlPrevious),
 		control(playerFocusPlayPause, playLabel, playerTransportRequest{generation: generation, epoch: epoch, action: playerControlPlayPause}, playerControlPlayPause),
+		control(playerFocusStop, "[Stop]", playerTransportRequest{generation: generation, epoch: epoch, action: playerControlStop}, playerControlStop),
 		control("transport-next", "[>>]", playerTransportRequest{generation: generation, epoch: epoch, action: playerControlNext}, playerControlNext),
 		control("seek-back", seekBack, playerTransportRequest{generation: generation, epoch: epoch, action: playerControlSeekBackward}, playerControlSeekBackward),
 		control("seek-next", seekNext, playerTransportRequest{generation: generation, epoch: epoch, action: playerControlSeekForward}, playerControlSeekForward),
 	)
 	gap := 0
-	if m.width-volumeWidth-2 >= buttonWidth+len(playbackButtons)-1 {
+	if nowWidth >= buttonWidth+len(playbackButtons)-1 {
 		gap = 1
 	}
-	now := bloom.Column(bloom.Fixed(1, ui.bottomTitle(m, playerBottomNowPlaying, "NOW PLAYING", playerFocusPlayPause)),
-		bloom.Fill(playerStatusText(status).ID("transport")),
-		bloom.Fixed(1, bloom.Row(playbackButtons...).Gap(gap)))
-	volume := ui.volumeView(m, state, volumeWidth, control, button)
-	return ui.bottomRow(now, volume, volumeWidth)
+	playback := bloom.Row(playbackButtons...).Gap(gap)
+	if ui.fullNowPlaying {
+		return playback, nil
+	}
+	return playback, ui.volumeView(m, state, volumeWidth, control, button)
+}
+
+func playerVolumeValue(state playerControlsUIState, snapshot *statusSnapshot) (int, bool) {
+	if !state.volumeKnown && snapshot != nil {
+		return snapshot.Data.Volume, true
+	}
+	return state.volume, state.volumeKnown
+}
+
+func playerVolumeLabel(state playerControlsUIState, snapshot *statusSnapshot) string {
+	label := "VOL --"
+	if value, known := playerVolumeValue(state, snapshot); known {
+		label = fmt.Sprintf("VOL %d", value)
+	}
+	if state.maximum != nil {
+		label += fmt.Sprintf("/%d", min(100, max(0, *state.maximum)))
+	}
+	if (snapshot != nil && snapshot.Data.Muted) || (snapshot == nil && state.mutedKnown && state.muted) {
+		label += " MUTED"
+	}
+	if state.volumePending {
+		label += fmt.Sprintf(" → %d", state.sliderTarget)
+	}
+	return label
 }
 
 func (ui *playerLayoutUI) volumeView(
@@ -194,12 +300,8 @@ func (ui *playerLayoutUI) volumeView(
 	button func(string, string, tea.Msg) bloom.Child,
 ) bloom.Child {
 	generation, epoch := m.generation, state.epoch
-	value := state.volume
-	known := state.volumeKnown
 	snapshot := ui.confirmedSnapshot(m)
-	if !known && snapshot != nil {
-		value, known = snapshot.Data.Volume, true
-	}
+	value, _ := playerVolumeValue(state, snapshot)
 	if state.volumePending {
 		value = state.sliderTarget
 	}
@@ -217,23 +319,7 @@ func (ui *playerLayoutUI) volumeView(
 	if ui.focus.Is("volume") {
 		marker = ">"
 	}
-	volume := marker + "VOL --"
-	if known {
-		confirmed := state.volume
-		if !state.volumeKnown {
-			confirmed = snapshot.Data.Volume
-		}
-		volume = fmt.Sprintf("%sVOL %d", marker, confirmed)
-	}
-	if state.maximum != nil {
-		volume += fmt.Sprintf("/%d", maximum)
-	}
-	if (snapshot != nil && snapshot.Data.Muted) || (snapshot == nil && state.mutedKnown && state.muted) {
-		volume += " MUTED"
-	}
-	if state.volumePending {
-		volume += fmt.Sprintf(" → %d", state.sliderTarget)
-	}
+	volume := marker + playerVolumeLabel(state, snapshot)
 	problems := playerVolumeProblems(state, paneWidth-2)
 	buttons := []bloom.Child{control("mute", "[Mute]",
 		playerMuteRequest{generation: generation, epoch: epoch}, playerControlMute)}

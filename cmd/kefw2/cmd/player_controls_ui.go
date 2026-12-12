@@ -238,6 +238,7 @@ type playerControlsActionResult struct {
 	snapshot                            *statusSnapshot
 	muted                               *bool
 	err                                 error
+	queueChanged                        bool
 }
 
 type playerControlsRefreshResult struct {
@@ -800,16 +801,22 @@ func waitPlayerControlsAction(session *playerControlsUISession, result <-chan pl
 		var uncertain *playerMutationUncertainError
 		var dispatched *playerMutationDispatchedError
 		isUncertain := errors.As(value.err, &uncertain)
+		var queue tea.Cmd
+		if value.queueChanged {
+			queue = playerScopedCmd(session.generation, func() tea.Msg {
+				return playerDiscoveryQueueChangedMsg{generation: session.generation}
+			})
+		}
 		if value.err == nil || isUncertain || errors.As(value.err, &dispatched) {
 			refresh := playerScopedCmd(session.generation, func() tea.Msg {
 				return playerStatusRefreshRequest{generation: session.generation}
 			})
 			if isUncertain {
-				return tea.Batch(scoped, refresh, func() tea.Msg {
+				return tea.Batch(scoped, refresh, queue, func() tea.Msg {
 					return playerNoticeMsg{target: session.target, action: uncertain.Action, err: uncertain.Err}
 				})()
 			}
-			return tea.Batch(scoped, refresh)()
+			return tea.Batch(scoped, refresh, queue)()
 		}
 		return scoped()
 	}
@@ -834,7 +841,7 @@ func (u *playerControlsUI) transport(m *playerModel, request playerTransportRequ
 	return u.beginAction(m, request.generation, string(request.action),
 		func(ctx context.Context, backend playerControlsUIBackend) playerControlsActionResult {
 			snapshot, err := backend.Perform(ctx, request.action)
-			return playerControlsActionResult{snapshot: &snapshot, err: err}
+			return playerControlsActionResult{snapshot: &snapshot, err: err, queueChanged: request.action == playerControlStop}
 		})
 }
 

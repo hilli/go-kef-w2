@@ -856,7 +856,7 @@ func TestPlayerDiscoveryEnqueuesOnlyUPnPTracksWithoutPlaying(t *testing.T) {
 		{playerDiscoveryUPnP, kefw2.ContentItem{Type: kefw2.ContentTypeAudio, Path: "airable:/episode"}},
 		{playerDiscoveryUPnP, kefw2.ContentItem{Type: kefw2.ContentTypeAudio, Path: "upnp:/"}},
 		{playerDiscoveryUPnP, kefw2.ContentItem{Type: kefw2.ContentTypeAudio, Path: "upnp:/  "}},
-		{playerDiscoveryPodcast, item},
+		{playerDiscoveryPodcast, kefw2.ContentItem{Type: kefw2.ContentTypeContainer, Path: "show:/podcast"}},
 	} {
 		if err := playerDiscoveryEnqueue(context.Background(), fake, tc.service, tc.item); err == nil {
 			t.Fatalf("unsupported enqueue accepted: %+v", tc)
@@ -869,6 +869,146 @@ func TestPlayerDiscoveryEnqueuesOnlyUPnPTracksWithoutPlaying(t *testing.T) {
 	fake.queueErr = failure
 	if err := playerDiscoveryEnqueue(context.Background(), fake, playerDiscoveryUPnP, item); !errors.Is(err, failure) {
 		t.Fatalf("queue failure lost: %v", err)
+	}
+}
+
+func playerDiscoveryTestPodcastEpisode() kefw2.ContentItem {
+	return kefw2.ContentItem{
+		Title: "A selected episode", Type: kefw2.ContentTypeAudio, Path: "podcast:/exact-episode",
+		MediaData: &kefw2.MediaData{
+			MetaData: kefw2.MediaMetaData{ServiceID: "airablePodcasts", ContentPlayContextPath: "podcast:/episodes"},
+			Resources: []kefw2.MediaResource{{
+				URI: "https://example.test/episode.mp3?token=a%2Fb", MimeType: "audio/mpeg",
+			}},
+		},
+	}
+}
+
+func TestPlayerDiscoveryPodcastEnqueueResolvesExactEpisode(t *testing.T) {
+	for _, mode := range []string{"complete", "summary", "wrong-episode", "missing-stream", "detail-failure", "canceled"} {
+		t.Run(mode, func(t *testing.T) {
+			episode := playerDiscoveryTestPodcastEpisode()
+			selected := playerDiscoveryCopyItem(episode)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			fake := &fakePlayerDiscovery{podcastDetails: func(path string) (*kefw2.ContentItem, error) {
+				if path != selected.Path {
+					t.Fatal("queue resolved a different episode")
+				}
+				switch mode {
+				case "wrong-episode":
+					episode.Path = "podcast:/some-other-episode"
+				case "missing-stream":
+					episode.MediaData.Resources = nil
+				case "detail-failure":
+					return nil, errors.New("detail endpoint failed")
+				case "canceled":
+					cancel()
+				}
+				return &episode, nil
+			}}
+			if mode != "complete" {
+				selected.MediaData = nil
+			}
+			err := playerDiscoveryEnqueue(ctx, fake, playerDiscoveryPodcast, selected)
+			success := mode == "complete" || mode == "summary"
+			if (err == nil) != success {
+				t.Fatalf("enqueue returned %v (success=%t)", err, success)
+			}
+			playerDiscoveryTestPodcastQueueWrites(t, fake.calls, episode, success)
+			if mode == "complete" && len(fake.calls) != 1 {
+				t.Fatal("complete episode metadata was unnecessarily resolved")
+			}
+		})
+	}
+}
+
+func playerDiscoveryTestPodcastQueueWrites(
+	t *testing.T, calls []playerDiscoveryTestCall, episode kefw2.ContentItem, success bool,
+) {
+	t.Helper()
+	var enqueues int
+	for _, call := range calls {
+		if call.action == "resolve-podcast" {
+			continue
+		}
+		if call.action != "enqueue" || call.start || !reflect.DeepEqual(call.item, episode) {
+			t.Fatalf("podcast queue changed playback or episode identity: %+v", call)
+		}
+		enqueues++
+	}
+	if success && enqueues != 1 || !success && enqueues != 0 {
+		t.Fatalf("unexpected queue writes: %d", enqueues)
+	}
+}
+
+func TestPlayerDiscoveryPodcastEnqueueSendsOnlyAppend(t *testing.T) {
+	fixture, speaker := newCLIFixture(t)
+	client := kefw2.NewAirableClient(&speaker)
+	episode := playerDiscoveryTestPodcastEpisode()
+	if err := playerDiscoveryEnqueue(context.Background(), client, playerDiscoveryPodcast, episode); err != nil {
+		t.Fatal(err)
+	}
+	posts := fixture.postRequests()
+	if len(posts) != 1 || posts[0].Path != "playlists:pl/addexternalitems" {
+		t.Fatalf("podcast enqueue sent a clear, source or playback command: %+v", posts)
+	}
+	queue, err := client.GetPlayQueue()
+	if err != nil || len(queue.Rows) != 1 || !reflect.DeepEqual(queue.Rows[0], episode) {
+		t.Fatalf("podcast stream metadata did not reach the queue: %+v %v", queue, err)
+	}
+}
+
+func TestPlayerDiscoverySkipsOnlySolePodcastEpisodesFolder(t *testing.T) {
+	for _, mode := range []string{"sole", "siblings", "partial"} {
+		t.Run(mode, func(t *testing.T) {
+			fake := &fakePlayerDiscovery{rows: func(path string, _, _ int) (*kefw2.RowsResponse, error) {
+				switch path {
+				case "show:/chosen":
+					rows := []kefw2.ContentItem{{Title: "Episodes", Type: kefw2.ContentTypeContainer, Path: "opaque:/episode-list"}}
+					if mode == "siblings" {
+						rows = append(rows, kefw2.ContentItem{Title: "Description", Type: "text"})
+					}
+					total := len(rows)
+					if mode == "partial" {
+						total = 2
+					}
+					return &kefw2.RowsResponse{Rows: rows, RowsCount: total}, nil
+				case "opaque:/episode-list":
+					return &kefw2.RowsResponse{Rows: []kefw2.ContentItem{playerDiscoveryTestPodcastEpisode()}, RowsCount: 1}, nil
+				default:
+					return nil, fmt.Errorf("unexpected path: %s", path)
+				}
+			}}
+			show := &kefw2.ContentItem{Title: "The chosen podcast", Type: kefw2.ContentTypeContainer, Path: "show:/chosen"}
+			page, err := playerDiscoveryBrowse(context.Background(), fake, playerDiscoveryPodcast, show, 0, 24)
+			if err != nil || page.title != show.Title {
+				t.Fatalf("show identity lost: %+v %v", page, err)
+			}
+			if mode != "sole" {
+				if len(fake.calls) != 1 || page.total != 2 {
+					t.Fatal("skipping Episodes hid other show entries")
+				}
+			} else if len(fake.calls) != 2 || page.path != "opaque:/episode-list" ||
+				len(page.items) != 1 || page.items[0].Type != kefw2.ContentTypeAudio {
+				t.Fatal("sole Episodes folder was not skipped using its exact service path")
+			}
+		})
+	}
+}
+
+func TestPlayerDiscoveryRejectsCyclicEpisodesFolder(t *testing.T) {
+	fake := &fakePlayerDiscovery{rows: func(path string, _, _ int) (*kefw2.RowsResponse, error) {
+		return &kefw2.RowsResponse{Rows: []kefw2.ContentItem{{
+			Title: "Episodes", Type: kefw2.ContentTypeContainer, Path: path,
+		}}, RowsCount: 1}, nil
+	}}
+	show := &kefw2.ContentItem{Title: "Show", Type: kefw2.ContentTypeContainer, Path: "show:/loop"}
+	if _, err := playerDiscoveryBrowse(context.Background(), fake, playerDiscoveryPodcast, show, 0, 24); err == nil {
+		t.Fatal("cyclic Episodes folder did not report an error")
+	}
+	if len(fake.calls) != 1 {
+		t.Fatal("cyclic Episodes folder was fetched again")
 	}
 }
 

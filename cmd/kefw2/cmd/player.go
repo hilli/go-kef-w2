@@ -22,6 +22,16 @@ const (
 	playerDiscoveryBrowser = "discovery-browser"
 )
 
+var playerImageProtocols = map[string]tea.ImageProtocol{
+	"auto":       tea.ImageProtocolAuto,
+	"kitty":      tea.ImageProtocolKitty,
+	"iterm2":     tea.ImageProtocolITerm2,
+	"sixel":      tea.ImageProtocolSixel,
+	"halfblocks": tea.ImageProtocolHalfBlocks,
+}
+
+var playerImageProtocolNames = []string{"auto", "kitty", "iterm2", "sixel", "halfblocks"}
+
 var playerCmd = &cobra.Command{
 	Use:   "player",
 	Short: "Open the interactive speaker player",
@@ -36,6 +46,9 @@ func init() {
 	rootCmd.AddCommand(playerCmd)
 	playerCmd.Flags().String("layout", playerListeningDesk, "player layout: listening-desk or discovery-browser")
 	_ = playerCmd.RegisterFlagCompletionFunc("layout", completePlayerLayout)
+	playerCmd.Flags().String("image-protocol", "auto",
+		"cover art protocol: "+strings.Join(playerImageProtocolNames, ", "))
+	_ = playerCmd.RegisterFlagCompletionFunc("image-protocol", completePlayerImageProtocol)
 }
 
 func validatePlayerArgs(cmd *cobra.Command, args []string) error {
@@ -49,7 +62,24 @@ func validatePlayerArgs(cmd *cobra.Command, args []string) error {
 	if layout != playerListeningDesk && layout != playerDiscoveryBrowser {
 		return fmt.Errorf("invalid player layout %q; choose %s or %s", layout, playerListeningDesk, playerDiscoveryBrowser)
 	}
+	protocol, err := cmd.Flags().GetString("image-protocol")
+	if err != nil {
+		return err
+	}
+	if _, ok := playerImageProtocols[protocol]; !ok {
+		return fmt.Errorf("invalid image protocol %q; choose %s", protocol, strings.Join(playerImageProtocolNames, ", "))
+	}
 	return nil
+}
+
+func completePlayerImageProtocol(_ *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
+	var matches []string
+	for _, name := range playerImageProtocolNames {
+		if strings.HasPrefix(name, prefix) {
+			matches = append(matches, name)
+		}
+	}
+	return matches, cobra.ShellCompDirectiveNoFileComp
 }
 
 func completePlayerLayout(_ *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
@@ -73,6 +103,10 @@ func runPlayer(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("player requires a terminal for both input and output")
 	}
 	layout, err := cmd.Flags().GetString("layout")
+	if err != nil {
+		return err
+	}
+	protocolName, err := cmd.Flags().GetString("image-protocol")
 	if err != nil {
 		return err
 	}
@@ -102,7 +136,8 @@ func runPlayer(cmd *cobra.Command, _ []string) error {
 	model.addExtension(model.ui.discovery.extension())
 	model.addExtension(model.ui.queue.extension())
 	program := tea.NewProgram(model, tea.WithContext(ctx), tea.WithInput(cmd.InOrStdin()),
-		tea.WithOutput(cmd.OutOrStdout()), tea.WithoutSignalHandler())
+		tea.WithOutput(cmd.OutOrStdout()), tea.WithoutSignalHandler(),
+		tea.WithImageProtocol(playerImageProtocols[protocolName]))
 	_, runErr := program.Run()
 	shutdownErr := model.shutdown()
 	if errors.Is(runErr, tea.ErrProgramKilled) && ctx.Err() != nil {

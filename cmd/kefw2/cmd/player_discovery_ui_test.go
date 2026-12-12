@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,6 +37,7 @@ type playerDiscoveryUITestBackend struct {
 	mutate   func(context.Context, playerSpeaker, string, kefw2.ContentItem) error
 	source   func(context.Context, playerSpeaker) (kefw2.Source, error)
 	set      func(context.Context, playerSpeaker, kefw2.Source) error
+	queue    func(context.Context, playerSpeaker) (*kefw2.RowsResponse, error)
 }
 
 func (backend *playerDiscoveryUITestBackend) record(call playerDiscoveryUITestCall) {
@@ -147,6 +150,13 @@ func (client *playerDiscoveryUITestClient) PlayRadioStation(item *kefw2.ContentI
 	return client.mutation("play-radio", *item, false)
 }
 
+func (client *playerDiscoveryUITestClient) GetPlayQueue() (*kefw2.RowsResponse, error) {
+	if client.backend.queue != nil {
+		return client.backend.queue(client.ctx, client.target)
+	}
+	return &kefw2.RowsResponse{}, nil
+}
+
 func (client *playerDiscoveryUITestClient) RequestPodcastEpisodeExact(item *kefw2.ContentItem) error {
 	return client.mutation("play-podcast", *item, false)
 }
@@ -209,9 +219,16 @@ func playerDiscoveryUITestConnectingModel(
 	sessions := &fakePlayerFactory{autoFinish: true}
 	model := newPlayerModel(context.Background(), playerDiscoveryBrowser, selection, sessions.newSession)
 	ui := newPlayerDiscoveryUI()
+	ui.radioQueue.dir = t.TempDir()
 	ui.factory = backend.factory
 	model.addExtension(ui.extension())
 	model.Init()
+	model.ui = newPlayerLayoutUI(playerDiscoveryBrowser, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	model.ui.queue = newPlayerQueueUI()
+	model.ui.queue.current = playerQueueUIState{
+		Generation: model.generation, Ready: true,
+		Snapshot: &playerQueueSnapshot{rows: []kefw2.ContentItem{{Title: "Existing queued track"}}},
+	}
 	t.Cleanup(func() {
 		if err := model.shutdown(); err != nil {
 			t.Error(err)
@@ -929,6 +946,111 @@ func TestPlayerDiscoveryUIUPnPBrowseAndExplicitEnqueue(t *testing.T) {
 	if len(enqueues) != 1 || enqueues[0].target != a || enqueues[0].item.Path != track.Path || enqueues[0].start {
 		t.Fatalf("UPnP enqueue lost target, track identity, or no-autostart policy: %+v", enqueues)
 	}
+}
+
+func TestPlayerDiscoveryUIPodcastEnqueueRefreshesQueueWithoutStarting(t *testing.T) {
+	for _, mode := range []string{"complete", "summary"} {
+		t.Run(mode, func(t *testing.T) {
+			episode := playerDiscoveryTestPodcastEpisode()
+			selected := playerDiscoveryCopyItem(episode)
+			if mode == "summary" {
+				selected.MediaData = nil
+			}
+			backend := playerDiscoveryUITestItemBackend(selected)
+			backend.resolve = func(_ context.Context, got playerSpeaker, service playerDiscoveryService,
+				path string) (*kefw2.ContentItem, error) {
+				if service != playerDiscoveryPodcast || path != selected.Path || got.IPAddress == "" {
+					return nil, errors.New("episode resolution changed service, path or target")
+				}
+				return &episode, nil
+			}
+			model, ui, target, _ := playerDiscoveryUITestModel(t, backend)
+			playerDiscoveryUITestSend(model, playerDiscoveryServiceMsg{
+				generation: model.generation, service: playerDiscoveryPodcast,
+			})
+			playerDiscoveryUITestSearch(t, model, ui, "show")
+			p := ui.presentation()
+			refresh := playerDiscoveryUITestComplete(t, model, playerDiscoveryUITestSend(model,
+				playerDiscoveryEnqueueMsg{generation: p.generation, request: p.state.request, index: 0}))
+			messages := playerDiscoveryUITestMessages(refresh)
+			if len(messages) != 1 {
+				t.Fatalf("podcast enqueue did not request a queue refresh: %v", messages)
+			}
+			playerDiscoveryUITestQueueRefresh(t, messages[0], p.generation)
+			var writes int
+			for _, call := range backend.calls() {
+				switch call.name {
+				case "enqueue":
+					writes++
+					if call.target != target || call.start || !reflect.DeepEqual(call.item, episode) {
+						t.Fatalf("podcast enqueue changed target, metadata or playback: %+v", call)
+					}
+				case "search-podcast":
+				case "resolve-podcast":
+					if mode != "summary" {
+						t.Fatal("complete episode metadata was unnecessarily resolved")
+					}
+				default:
+					t.Fatalf("unexpected source or playback operation: %+v", call)
+				}
+			}
+			if writes != 1 || ui.action == nil || !ui.action.accepted {
+				t.Fatal("podcast enqueue was not accepted exactly once")
+			}
+		})
+	}
+}
+
+func TestPlayerDiscoveryUIPodcastTitleAndBackSurviveSkippedFolderAndPaging(t *testing.T) {
+	show := kefw2.ContentItem{Title: "The podcast being browsed", Type: kefw2.ContentTypeContainer, Path: "show:/second"}
+	backend := &playerDiscoveryUITestBackend{
+		search: func(context.Context, playerSpeaker, playerDiscoveryService, string, int, int) (*kefw2.RowsResponse, error) {
+			return &kefw2.RowsResponse{Rows: []kefw2.ContentItem{
+				{Title: "Other show", Type: kefw2.ContentTypeContainer, Path: "show:/first"}, show,
+			}, RowsCount: 2}, nil
+		},
+		rows: func(_ context.Context, _ playerSpeaker, path string, from, _ int) (*kefw2.RowsResponse, error) {
+			if path == show.Path {
+				return &kefw2.RowsResponse{Rows: []kefw2.ContentItem{{
+					Title: "Episodes", Type: kefw2.ContentTypeContainer, Path: "opaque:/episode-list",
+				}}, RowsCount: 1}, nil
+			}
+			if path != "opaque:/episode-list" {
+				return nil, fmt.Errorf("unexpected path: %s", path)
+			}
+			episode := playerDiscoveryTestPodcastEpisode()
+			episode.Title = fmt.Sprintf("Episode at offset %d", from)
+			return &kefw2.RowsResponse{Rows: []kefw2.ContentItem{episode}, RowsCount: 3}, nil
+		},
+	}
+	model, ui, _, _ := playerDiscoveryUITestModel(t, backend)
+	playerDiscoveryUITestSend(model, playerDiscoveryServiceMsg{
+		generation: model.generation, service: playerDiscoveryPodcast,
+	})
+	playerDiscoveryUITestSearch(t, model, ui, "podcast query")
+	p := ui.presentation()
+	playerDiscoveryUITestComplete(t, model, playerDiscoveryUITestSend(model, playerDiscoveryBrowseMsg{
+		generation: p.generation, request: p.state.request, index: 1,
+	}))
+	p = ui.presentation()
+	if p.state.page.title != show.Title || p.state.page.path != "opaque:/episode-list" ||
+		p.state.page.items[0].Type != kefw2.ContentTypeAudio || !p.canBack {
+		t.Fatalf("opening a show did not present its titled episode list: %+v", p)
+	}
+	playerDiscoveryUITestComplete(t, model, playerDiscoveryUITestSend(model, playerDiscoveryPageMsg{
+		generation: p.generation, request: p.state.request, offset: p.state.page.nextOffset,
+	}))
+	p = ui.presentation()
+	if p.state.page.title != show.Title || p.state.page.offset != 1 {
+		t.Fatalf("paging lost the podcast title or list position: %+v", p.state.page)
+	}
+	playerDiscoveryUITestSend(model, playerDiscoveryBackMsg{generation: p.generation, request: p.state.request})
+	p = ui.presentation()
+	if p.canBack || p.selection != 1 || p.state.page.kind != playerDiscoverySearchPage ||
+		p.state.page.items[1].Path != show.Path || p.query != "podcast query" {
+		t.Fatal("Back did not skip the redundant folder and restore the selected show")
+	}
+	playerDiscoveryUITestNoWrites(t, backend.calls())
 }
 
 func TestPlayerDiscoveryUIResetCancelsWithoutWaitingAndStopJoins(t *testing.T) {

@@ -324,8 +324,8 @@ func TestPlayerDiscoveryRadioConfirmationCapturesTargetAndGeneration(t *testing.
 	m.ui = ui
 	m.addExtension(ui.extension())
 	view := m.View()
-	if !strings.Contains(view.Content, "clears the active queue") || !strings.Contains(view.Content, "10.0.0.1") {
-		t.Fatalf("radio confirmation omitted target or warning: %q", view.Content)
+	if !strings.Contains(view.Content, "Save the active queue") || !strings.Contains(view.Content, "10.0.0.1") {
+		t.Fatalf("radio confirmation omitted target or recovery explanation: %q", view.Content)
 	}
 	_, command := m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
 	messages := playerLayoutTestMessages(command)
@@ -429,6 +429,9 @@ func TestPlayerConfirmationKeyboardNavigation(t *testing.T) {
 					if len(test.keys) > 0 && (test.keys[len(test.keys)-1].Code == tea.KeyLeft ||
 						test.name == "tab-confirm" || test.name == "shift-tab-confirm") {
 						label = ">[Confirm]"
+						if kind == "radio" {
+							label = ">[Save & play]"
+						}
 					}
 					if !strings.Contains(m.View().Content, label) {
 						t.Fatalf("selected button %q was not visible", label)
@@ -2202,7 +2205,7 @@ func TestPlayerDiscoveryUPnPDisablesUnsupportedActions(t *testing.T) {
 	}
 }
 
-func TestPlayerDiscoveryDoesNotOfferRadioOrPodcastEnqueue(t *testing.T) {
+func TestPlayerDiscoveryDoesNotOfferEnqueueWithoutPlayableSelection(t *testing.T) {
 	for _, service := range []playerDiscoveryService{playerDiscoveryRadio, playerDiscoveryPodcast} {
 		t.Run(string(service), func(t *testing.T) {
 			m := newPlayerModel(context.Background(), playerDiscoveryBrowser, playerSelection{}, nil)
@@ -2221,7 +2224,7 @@ func TestPlayerDiscoveryDoesNotOfferRadioOrPodcastEnqueue(t *testing.T) {
 			m.addExtension(m.ui.extension())
 			m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 			view := m.View()
-			rect, ok := m.ui.root.Frame().Rect("discovery-action-[Queue -]")
+			rect, ok := m.ui.root.Frame().Rect("discovery-action-[e Queue -]")
 			if !ok {
 				t.Fatal("disabled queue action was not shown")
 			}
@@ -2237,6 +2240,134 @@ func TestPlayerDiscoveryDoesNotOfferRadioOrPodcastEnqueue(t *testing.T) {
 				t.Fatal("unsupported enqueue action sent a request")
 			}
 		})
+	}
+}
+
+func playerPodcastLayoutTestModel(t *testing.T, layout string) *playerModel {
+	t.Helper()
+	m := newPlayerModel(context.Background(), layout, playerSelection{}, nil)
+	m.generation = 3
+	m.ui = newPlayerLayoutUI(layout, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui.discovery = newPlayerDiscoveryUI()
+	ui := m.ui.discovery
+	ui.service, ui.generation = playerDiscoveryPodcast, m.generation
+	ui.hasTarget = true
+	ui.session, ui.writeContext = context.Background(), context.Background()
+	ui.writePermit = &playerDiscoveryUIWritePermit{active: true}
+	ui.selection = 0
+	ui.history = []playerDiscoveryLocation{{}}
+	ui.state = playerDiscoveryState{
+		request:    playerDiscoveryRequestID{generation: m.generation, sequence: 2},
+		hasRequest: true, hasPage: true, status: playerDiscoveryReady,
+		page: playerDiscoveryPage{
+			title: "The podcast being browsed", items: []kefw2.ContentItem{playerDiscoveryTestPodcastEpisode()},
+		},
+	}
+	m.ui.pane = playerPaneDiscover
+	m.ui.focus.Set(playerPaneDiscover)
+	m.addExtension(m.ui.extension())
+	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+	return m
+}
+
+func TestPlayerDiscoveryPodcastTitleAndEpisodeSpacing(t *testing.T) {
+	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
+		t.Run(layout, func(t *testing.T) {
+			m := playerPodcastLayoutTestModel(t, layout)
+			content := ansi.Strip(m.View().Content)
+			if !strings.Contains(content, "Podcast: The podcast being browsed") {
+				t.Fatal("podcast title is not visible above the episodes")
+			}
+			frame := m.ui.root.Frame()
+			back, hasBack := frame.Rect("discovery-action-[b Back]")
+			spacer, hasSpacer := frame.Rect("discovery-list-spacer")
+			title, hasTitle := frame.Rect("discovery-location")
+			episode, hasEpisode := frame.Rect("discovery-row-0")
+			if !hasBack || !hasSpacer || !hasTitle || !hasEpisode || spacer.Dy() != 1 ||
+				spacer.Min.Y != back.Max.Y || title.Min.Y != spacer.Max.Y || episode.Min.Y != title.Max.Y {
+				t.Fatal("expected buttons, a blank row, the podcast title, then episodes")
+			}
+		})
+	}
+}
+
+func TestPlayerDiscoveryPodcastActionsFromKeyboardMouseAndPalette(t *testing.T) {
+	for _, action := range []string{"enqueue", "back"} {
+		for _, input := range []string{"key", "backspace", "mouse", "palette"} {
+			t.Run(action+"/"+input, func(t *testing.T) {
+				m := playerPodcastLayoutTestModel(t, playerListeningDesk)
+				var command tea.Cmd
+				switch input {
+				case "key", "backspace":
+					key := tea.KeyPressMsg{Code: 'e', Text: "e"}
+					if action == "back" {
+						key = tea.KeyPressMsg{Code: 'b', Text: "b"}
+						if input == "backspace" {
+							key = tea.KeyPressMsg{Code: tea.KeyBackspace}
+						}
+					}
+					_, command = m.Update(key)
+				case "mouse":
+					label := "[e Queue]"
+					if action == "back" {
+						label = "[b Back]"
+					}
+					view := m.View()
+					rect, ok := m.ui.root.Frame().Rect("discovery-action-" + label)
+					if !ok {
+						t.Fatalf("missing action %s", label)
+					}
+					press := tea.MouseClickMsg{X: rect.Min.X, Y: rect.Min.Y, Button: tea.MouseLeft}
+					release := tea.MouseReleaseMsg{X: rect.Min.X, Y: rect.Min.Y, Button: tea.MouseLeft}
+					view.OnMouse(press)
+					m.Update(press)
+					command = m.View().OnMouse(release)
+					m.Update(release)
+				case "palette":
+					m.ui.activatePalette(m, action)
+					command = m.ui.takeOutbound()
+				}
+				messages := playerLayoutTestMessages(command)
+				if len(messages) != 1 {
+					t.Fatalf("action produced %d messages", len(messages))
+				}
+				scoped, ok := messages[0].(playerScopedMsg)
+				if !ok || scoped.generation != m.generation {
+					t.Fatal("action was not scoped to the current speaker")
+				}
+				switch message := scoped.message.(type) {
+				case playerDiscoveryEnqueueMsg:
+					if action != "enqueue" || message.index != 0 || message.request != m.ui.discovery.state.request {
+						t.Fatal("enqueue did not capture the selected episode and current request")
+					}
+				case playerDiscoveryBackMsg:
+					if action != "back" || message.request != m.ui.discovery.state.request {
+						t.Fatal("Back did not capture the current request")
+					}
+				default:
+					t.Fatalf("unexpected action: %#v", message)
+				}
+			})
+		}
+	}
+}
+
+func TestPlayerDiscoveryPodcastShortcutsDoNotInterruptSearch(t *testing.T) {
+	m := playerPodcastLayoutTestModel(t, playerListeningDesk)
+	m.ui.searchActive = true
+	m.ui.search.Focus()
+	for _, key := range []tea.KeyPressMsg{
+		{Code: 'e', Text: "e"}, {Code: 'b', Text: "b"}, {Code: tea.KeyBackspace},
+	} {
+		_, command := m.Update(key)
+		for _, message := range playerLayoutTestMessages(command) {
+			if _, scoped := message.(playerScopedMsg); scoped {
+				t.Fatal("typing in search sent a discovery action")
+			}
+		}
+	}
+	if m.ui.search.Value() != "e" {
+		t.Fatalf("podcast shortcuts interrupted search text: %q", m.ui.search.Value())
 	}
 }
 

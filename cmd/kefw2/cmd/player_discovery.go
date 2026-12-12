@@ -75,7 +75,7 @@ const (
 type playerDiscoveryPage struct {
 	kind                 playerDiscoveryPageKind
 	service              playerDiscoveryService
-	query, path          string
+	query, path, title   string
 	offset, limit, total int
 	nextOffset           int
 	hasMore              bool
@@ -154,13 +154,43 @@ func playerDiscoveryBrowse(
 			return page, errors.New("a speaker-provided UPnP container path is required")
 		}
 		page.path = item.Path
+		page.title = item.Title
 	}
 
-	rows, err := client.GetRows(page.path, offset, offset+limit-1)
-	if err = playerDiscoveryRequestError(ctx, err); err != nil {
-		return page, fmt.Errorf("browsing %q: %w", page.path, err)
+	return playerDiscoveryBrowsePageRows(ctx, client, page, item != nil)
+}
+
+func playerDiscoveryEpisodesFolder(item kefw2.ContentItem) bool {
+	return item.Type == kefw2.ContentTypeContainer && strings.EqualFold(strings.TrimSpace(item.Title), "Episodes")
+}
+
+func playerDiscoveryBrowsePageRows(
+	ctx context.Context, client playerDiscoveryRowsClient, page playerDiscoveryPage, skipEpisodes bool,
+) (playerDiscoveryPage, error) {
+	visited := make(map[string]bool)
+	for hops := 0; ; hops++ {
+		if visited[page.path] {
+			return page, errors.New("cyclic podcast Episodes folder")
+		}
+		visited[page.path] = true
+		rows, err := client.GetRows(page.path, page.offset, page.offset+page.limit-1)
+		if err = playerDiscoveryRequestError(ctx, err); err != nil {
+			return page, fmt.Errorf("browsing %q: %w", page.path, err)
+		}
+		page, err = playerDiscoveryReadPage(ctx, client, page, rows)
+		if err != nil {
+			return page, err
+		}
+		if !skipEpisodes || page.service != playerDiscoveryPodcast || page.offset != 0 ||
+			page.total != 1 || len(page.items) != 1 || !playerDiscoveryEpisodesFolder(page.items[0]) {
+			return page, nil
+		}
+		path := page.items[0].Path
+		if strings.TrimSpace(path) == "" || hops >= playerDiscoveryMaxRedirects {
+			return page, errors.New("invalid or excessive podcast Episodes folders")
+		}
+		page.path = path
 	}
-	return playerDiscoveryReadPage(ctx, client, page, rows)
 }
 
 func playerDiscoveryFavorites(
@@ -617,14 +647,52 @@ func playerDiscoveryEnqueue(
 	if client == nil {
 		return errors.New("discovery client is required")
 	}
-	if service != playerDiscoveryUPnP || item.Type != kefw2.ContentTypeAudio || !playerDiscoveryUPnPPath(item.Path) {
-		return errors.New("only an exact UPnP audio track can be enqueued")
+	if !playerDiscoveryCanEnqueueItem(service, item) {
+		return errors.New("only podcast episodes or exact UPnP audio tracks can be enqueued")
 	}
-	err := client.AddToQueue([]kefw2.ContentItem{playerDiscoveryCopyItem(item)}, false)
+	selected := playerDiscoveryCopyItem(item)
+	if service == playerDiscoveryPodcast {
+		var err error
+		selected, err = playerDiscoveryPodcastQueueItem(ctx, client, selected)
+		if err != nil {
+			return err
+		}
+	}
+	err := client.AddToQueue([]kefw2.ContentItem{selected}, false)
 	if err = playerDiscoveryRequestError(ctx, err); err != nil {
-		return fmt.Errorf("enqueuing UPnP track %q: %w", item.Path, err)
+		return fmt.Errorf("enqueuing %s item %q: %w", service, item.Path, err)
 	}
 	return nil
+}
+
+func playerDiscoveryCanEnqueueItem(service playerDiscoveryService, item kefw2.ContentItem) bool {
+	if item.Type != kefw2.ContentTypeAudio || strings.TrimSpace(item.Path) == "" {
+		return false
+	}
+	return service == playerDiscoveryPodcast || (service == playerDiscoveryUPnP && playerDiscoveryUPnPPath(item.Path))
+}
+
+func playerDiscoveryPodcastQueueItem(
+	ctx context.Context, client playerDiscoveryQueueClient, item kefw2.ContentItem,
+) (kefw2.ContentItem, error) {
+	if !playerDiscoveryPodcastHasPlaybackData(item) {
+		resolver, ok := client.(playerDiscoveryPlayClient)
+		if !ok {
+			return kefw2.ContentItem{}, errors.New("podcast episode details are unavailable")
+		}
+		resolved, err := playerDiscoveryResolvePodcast(resolver, item)
+		if err = playerDiscoveryRequestError(ctx, err); err != nil {
+			return kefw2.ContentItem{}, fmt.Errorf("resolving podcast episode for queue: %w", err)
+		}
+		if resolved == nil || resolved.Path != item.Path || resolved.Type != kefw2.ContentTypeAudio {
+			return kefw2.ContentItem{}, errors.New("resolved podcast episode does not match the selected path")
+		}
+		item = playerDiscoveryCopyItem(*resolved)
+	}
+	if !playerDiscoveryPodcastHasPlaybackData(item) {
+		return kefw2.ContentItem{}, errors.New("podcast episode has no complete stream metadata for queueing")
+	}
+	return item, playerDiscoveryContext(ctx)
 }
 
 func playerDiscoveryUPnPPath(path string) bool {

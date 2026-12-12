@@ -153,13 +153,30 @@ pause until a fresh status poll succeeds; unsent actions are discarded, and
 uncertain dispatched actions identify their original target.
 
 The bottom row has separate Now Playing and Volume panes. Now Playing shows
-confirmed power, the actual input, playback details and transport controls;
-Volume contains the slider and mute control. Click a pane title or use Tab to
-focus its controls. Radio and Podcasts are Wi-Fi services; browsing alone does
+confirmed power, the actual input, playback details and transport controls.
+When the track provides cover art and the terminal has room, Now Playing shows
+it using native terminal graphics or colored cells. `--image-protocol`
+(`auto`, `kitty`, `iterm2`, `sixel`, `halfblocks`; default `auto`) overrides
+detection, e.g. `kitty` for Kitty-capable terminals other than kitty/Ghostty.
+Press `n` or click **[n Full]** for full-screen Now Playing in either layout.
+Artwork expands when available, and playback and volume shortcuts still work.
+Press `n` or Esc to restore the previous layout and focus. Volume contains the
+slider and mute control. Click a pane title or use Tab to focus its controls.
+Radio and Podcasts are Wi-Fi services; browsing alone does
 not switch inputs. Search radio/podcasts, open a series to see episodes, or browse UPnP and enqueue
 supported tracks. A selection previews; explicit playback can switch input or
-replace playback. Radio play requires confirmation and can replace the queue.
-Radio-play and queue-clear dialogs default to Cancel: Tab/Shift+Tab or left/right
+replace playback. Empty queues do not prompt before radio playback; known
+non-empty queues offer **Save & play**. Before starting radio or switching input,
+the player reads and saves any queued tracks and their order to a per-speaker
+`radio-return-*.yaml` snapshot in the saved queues directory. Backup failures
+cancel radio playback, and station changes with an empty queue retain the backup.
+Click **Stop**, press uppercase `X`, or use **Playback: stop** in Commands to
+send the same stop control as `kefw2 stop`, independent of pause support.
+After radio stops, its saved queue is restored only into an empty active queue,
+without playing. Conflicts or uncertain restores keep the snapshot for recovery
+via `queue saved` / `queue load NAME` (explicit CLI load starts playback).
+Snapshots survive restarts and are speaker-specific; they do not save playback
+position or shuffle/repeat. Radio-play and queue-clear dialogs default to Cancel: Tab/Shift+Tab or left/right
 select a button, Enter activates it, `y` confirms, and `n`/Esc cancels.
 TV, Optical, Coaxial, Aux and USB show `external audio`
 when playback data is unavailable; transport and seek depend on the source and
@@ -186,8 +203,12 @@ default Sources width.
 
 Use `Tab` / `Shift+Tab` to focus, arrows or `j` / `k` to navigate, `/` to
 search and Enter to submit or activate. In Discover, `1` / `2` / `3` select
-Radio / Podcasts / UPnP, `<` / `>` page results, and `e` enqueues a supported
-UPnP track. `r` retries an offered failed discovery read only, never a failed
+Radio / Podcasts / UPnP, `<` / `>` page results, and `e` (or Queue) appends the
+selected podcast episode or supported UPnP track without starting playback.
+Use `b` / Backspace (or Back) to return to the previous discovery list.
+Opening a podcast skips a sole Episodes folder, but preserves menus containing
+other choices. The show title remains visible above the episodes, including
+when paging. `r` retries an offered failed discovery read only, never a failed
 playback, favorite or enqueue action.
 
 `Q` focuses the queue; in Discovery Browser, press it again to return to
