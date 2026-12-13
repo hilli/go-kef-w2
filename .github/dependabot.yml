@@ -5,12 +5,21 @@
 
 version: 2
 updates:
-  - package-ecosystem: "go" # See documentation for possible values
-    directory: "/" # Location of package manifests
+  - package-ecosystem: gomod
+    directory: /
     schedule:
-      interval: "weekly"
+      interval: weekly
     groups:
+      go:
+        patterns: ["*"]
       security-updates:
         applies-to: security-updates
         patterns:
           - "*"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
