@@ -250,17 +250,21 @@ func parseRawEQProfileV2(data []byte, err error) (json.RawMessage, error) {
 		return nil, fmt.Errorf("%w: empty response array", ErrInvalidJSONResponse)
 	}
 
-	val := values[0]
-	if val.Type != "kefEqProfileV2" {
-		return nil, fmt.Errorf("%w: expected kefEqProfileV2 type, got %s", ErrInvalidJSONResponse, val.Type)
+	return typedEQProfileValue(values[0].Type, values[0].Profile)
+}
+
+// typedEQProfileValue validates a kefEqProfileV2 typed value and returns its profile object.
+func typedEQProfileValue(typeName string, profile json.RawMessage) (json.RawMessage, error) {
+	if typeName != "kefEqProfileV2" {
+		return nil, fmt.Errorf("%w: expected kefEqProfileV2 type, got %s", ErrInvalidJSONResponse, typeName)
 	}
 
-	trimmed := bytes.TrimSpace(val.Profile)
+	trimmed := bytes.TrimSpace(profile)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return nil, fmt.Errorf("%w: missing kefEqProfileV2 value", ErrInvalidJSONResponse)
 	}
-	var profile EQProfileV2
-	if err := json.Unmarshal(trimmed, &profile); err != nil {
+	var decoded EQProfileV2
+	if err := json.Unmarshal(trimmed, &decoded); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidJSONResponse, err)
 	}
 	return append(json.RawMessage(nil), trimmed...), nil

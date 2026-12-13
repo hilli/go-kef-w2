@@ -118,6 +118,8 @@ type cliFixture struct {
 	postFail    bool
 	requireWiFi bool
 	posts       []kefw2.KEFPostRequest
+	// onRequest, if set, runs with the lock held before each request is served.
+	onRequest func(f *cliFixture, r *http.Request)
 }
 
 func newCLIFixture(t *testing.T) (*cliFixture, kefw2.KEFSpeaker) {
@@ -151,9 +153,28 @@ func newCLIFixture(t *testing.T) (*cliFixture, kefw2.KEFSpeaker) {
 	}
 }
 
+// applyPost records the speaker-side effects of an accepted setData request.
+func (f *cliFixture) applyPost(payload kefw2.KEFPostRequest) error {
+	if payload.Roles == "value" {
+		f.data[payload.Path] = "[" + string(*payload.Value) + "]"
+	}
+	switch {
+	case payload.Path == "playlists:pl/clear":
+		f.rows["playlists:pq/getitems"] = `{"rowsCount":0,"rows":[]}`
+	case payload.Path == "player:player/control" && strings.Contains(string(*payload.Value), `"control":"stop"`):
+		f.data["player:player/data"] = `[{"state":"stopped"}]`
+	case payload.Path == "playlists:pl/addexternalitems":
+		return f.addQueueItems(*payload.Value)
+	}
+	return nil
+}
+
 func (f *cliFixture) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.onRequest != nil {
+		f.onRequest(f, r)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	path := r.URL.Query().Get("path")
 	if r.Method == http.MethodPost {
@@ -179,20 +200,9 @@ func (f *cliFixture) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"error":{"message":"Forbidden"}}`, http.StatusUnauthorized)
 			return
 		}
-		if payload.Roles == "value" {
-			f.data[payload.Path] = "[" + string(*payload.Value) + "]"
-		}
-		if payload.Path == "playlists:pl/clear" {
-			f.rows["playlists:pq/getitems"] = `{"rowsCount":0,"rows":[]}`
-		}
-		if payload.Path == "player:player/control" && strings.Contains(string(*payload.Value), `"control":"stop"`) {
-			f.data["player:player/data"] = `[{"state":"stopped"}]`
-		}
-		if payload.Path == "playlists:pl/addexternalitems" {
-			if err := f.addQueueItems(*payload.Value); err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
+		if err := f.applyPost(payload); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 		_, _ = io.WriteString(w, `{}`)
 		return

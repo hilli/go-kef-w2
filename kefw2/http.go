@@ -18,6 +18,7 @@ import (
 const (
 	typeNameI32               = "i32_"
 	typeNameI64               = "i64_"
+	typeNameDouble            = "double_"
 	typeNameString            = "string_"
 	typeNameBool              = "bool_"
 	typeNameKefPhysicalSource = "kefPhysicalSource"
@@ -254,6 +255,9 @@ func (s *KEFSpeaker) setTypedValue(ctx context.Context, path string, value any) 
 		typeValue = v
 	case int64:
 		typeName = typeNameI64
+		typeValue = v
+	case float64:
+		typeName = typeNameDouble
 		typeValue = v
 	case string:
 		typeName = typeNameString

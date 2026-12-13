@@ -196,9 +196,9 @@ func (s *KEFSpeaker) getName(ctx context.Context) (string, error) {
 
 func (s *KEFSpeaker) getID(ctx context.Context) error {
 	params := map[string]string{
-		"roles": "@all",
-		"from":  "0",
-		"to":    "19",
+		fieldRoles: roleAll,
+		fieldFrom:  "0",
+		fieldTo:    "19",
 	}
 	data, err := s.getRows(ctx, "grouping:members", params)
 	if err != nil {
