@@ -54,6 +54,16 @@ kefw2 --speaker NAME_OR_IP config eq_profile load "Night listening" --json
 kefw2 config eq_profile import "Night listening" PROFILE.json --json
 kefw2 config eq_profile export "Night listening" BACKUP.json --json
 kefw2 config eq_profile delete "Night listening" --json
+kefw2 --speaker NAME_OR_IP config eq_profile inputs --json
+kefw2 --speaker NAME_OR_IP config eq_profile show --source tv --json
+kefw2 --speaker NAME_OR_IP config eq_profile save "Cinema" --profile "Cinema" --json
+kefw2 --speaker NAME_OR_IP config eq_profile save "TV" --source tv --json
+kefw2 --speaker NAME_OR_IP config eq_profile load "Cinema" --source tv --json
+kefw2 --speaker NAME_OR_IP config eq_profile backup EQ_BACKUP.json --json
+kefw2 --speaker NAME_OR_IP config eq_profile restore EQ_BACKUP.json --dry-run --json
+kefw2 --speaker NAME_OR_IP config eq_profile get --json
+kefw2 --speaker NAME_OR_IP config eq_profile get trebleAmount --json
+kefw2 --speaker NAME_OR_IP config eq_profile set trebleAmount=1.5 subwooferOut=false --json
 ```
 
 Volume accepts an integer from 0 through 100. Omit the argument to read volume,
@@ -108,11 +118,24 @@ types, not literal JSON):
   `show NAME` returns the saved versioned profile document; `show` without a
   name reads the active speaker profile.
 - EQ library `save`: `{action:"save_eq_profile",accepted:true,name,profile_name,captured_at}`.
-  `load`: `{action:"load_eq_profile",accepted:true,name,profile_name,source}`.
+  `load`: `{action:"load_eq_profile",accepted:true,name,profile_name,source,live}`.
   `import`: `{action:"import_eq_profile",accepted:true,name,profile_name}`.
   `delete`: `{action:"delete_eq_profile",accepted:true,name}`.
   `export NAME FILE`: `{action:"export_eq_profile",accepted:true,name,path}`.
   `export NAME` without a file returns the versioned profile document.
+- EQ `inputs`: `{items:[{source,profile_name,profile_id,active}]}`; unnamed
+  profiles have empty names and IDs. `show --source SRC` returns `{eq_profile}`.
+  `backup FILE`: `{action:"backup_eq_inputs",accepted:true,path,inputs:[...]}`
+  with the same item shape. `restore FILE`:
+  `{action:"restore_eq_inputs",accepted,dry_run,items:[{source,profile_name,status,live}]}`,
+  where `status` is `restored`, `unchanged`, `unavailable`, or `would_restore`
+  and `accepted` reports whether anything was written.
+- EQ `get [SETTING]`: `{items:[{name,title?,description?,unit?,type,value,default?,modifiable,range?:{min,max,step?},options?}]}`.
+  `value` is a number, boolean or string matching `type` (`double_`, `i32_`,
+  `bool_`, `string_`). `set NAME=VALUE...`:
+  `{action:"set_eq_settings",accepted,items:[{name,previous,requested,value}]}`,
+  where `value` is read back after writing and `items` lists only settings
+  that changed; `accepted:false` means every value already matched.
 
 `accepted:true` reports HTTP acceptance, not a completed physical transition;
 `accepted:false` reports a no-op. Report what was accepted and what a bounded
@@ -363,6 +386,27 @@ The following operational commands also accept `--json`:
   on the speaker. `save` and `load` require a speaker, while the other library
   operations are local. Use `--force` to replace an existing saved profile or
   export file. Import accepts legacy profile JSON and versioned exports.
+  The speaker also stores one EQ profile per input and loads it when that
+  input is selected; on switching away it stores the live EQ for that input
+  and any input sharing its KEF Connect profile ID. `inputs`, `backup`,
+  `restore`, and `--source` on `show`, `save`, and `load` use these per-input
+  profiles; `save --profile NAME_OR_ID` selects an input's profile by KEF
+  Connect name or ID and fails if ambiguous. Profiles not assigned to an input
+  are not on the speaker. Writing to the current input changes the live EQ
+  (`live:true`); other inputs change only when selected. Restore writes each
+  input independently and can partially apply if a write fails; inspect
+  `inputs` afterwards rather than retrying blindly. Reads are retried and
+  writes refused if the speaker's input changes meanwhile; the error names any
+  inputs already restored.
+  Inputs sharing the live profile's ID are reported with the live EQ, and
+  writes that would give them different settings for that ID are refused
+  before anything is written, because the speaker would overwrite them.
+  `get` and `set` read and change single settings of the live EQ, keeping the
+  rest of the profile (including edits made in KEF Connect). Run `get` for the
+  setting names, ranges and options; `set` validates every value before writing
+  and writes settings in name order, so a failed write can leave earlier ones
+  applied. Setting `profileId` or `profileName` only relabels the live EQ; it
+  does not load another KEF Connect profile.
   `config maxvolume [VALUE]`: read or set the 0..100 maximum-volume limit.
 - `config speaker add IP`, `remove SELECTOR`, `default [SELECTOR]`: explicit
   local configuration changes; add connects to the selected address.

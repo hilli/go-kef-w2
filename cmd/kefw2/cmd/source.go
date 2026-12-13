@@ -77,7 +77,7 @@ func init() {
 
 func parseSource(source string) (kefw2.Source, error) {
 	switch source {
-	case "analog", "aux":
+	case "analog", sourceAliasAux:
 		return kefw2.SourceAux, nil
 	case "bluetooth":
 		return kefw2.SourceBluetooth, nil
@@ -98,6 +98,9 @@ func parseSource(source string) (kefw2.Source, error) {
 	}
 }
 
+// sourceAliasAux is accepted as another name for the analog input.
+const sourceAliasAux = "aux"
+
 func SourceCompletion(_ *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
-	return []string{"analog", "aux", "bluetooth", "coaxial", "optical", "tv", "usb", "wifi", "standby"}, cobra.ShellCompDirectiveNoFileComp
+	return []string{"analog", sourceAliasAux, "bluetooth", "coaxial", "optical", "tv", "usb", "wifi", "standby"}, cobra.ShellCompDirectiveNoFileComp
 }

@@ -98,7 +98,8 @@ func disableFileCompletionRecursive(cmd *cobra.Command) {
 		cmd.ValidArgsFunction = withCompletionContext(cmd.ValidArgsFunction, func(cmd *cobra.Command, args []string) bool {
 			switch cmd {
 			case eqProfileCmd, eqProfileShowCmd, eqProfileSaveCmd, eqProfileLoadCmd,
-				eqProfileDeleteCmd, eqProfileImportCmd, eqProfileExportCmd:
+				eqProfileDeleteCmd, eqProfileImportCmd, eqProfileExportCmd,
+				eqProfileBackupCmd, eqProfileRestoreCmd:
 				return false
 			}
 			return cmd == upnpContainerBrowseCmd || cmd == upnpContainerIndexCmd || commandRequiresSpeaker(cmd, args)
@@ -325,7 +326,8 @@ func configCommandRequiresSpeaker(cmd *cobra.Command, args []string) bool {
 	switch cmd {
 	case eqProfileCmd, maxVolumeCmd, upnpServerListCmd:
 		return true
-	case eqProfileSaveCmd, eqProfileLoadCmd:
+	case eqProfileSaveCmd, eqProfileLoadCmd, eqProfileInputsCmd, eqProfileBackupCmd, eqProfileRestoreCmd,
+		eqProfileGetCmd, eqProfileSetCmd:
 		return true
 	case eqProfileShowCmd:
 		return len(args) == 0
