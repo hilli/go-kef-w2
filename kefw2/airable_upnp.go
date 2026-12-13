@@ -82,6 +82,9 @@ func (a *AirableClient) GetPlayQueue() (*RowsResponse, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !resp.countReported {
+		return nil, fmt.Errorf("invalid queue response: missing rowsCount")
+	}
 	if resp.RowsRedirect != "" || resp.RowsCount < 0 || len(resp.Rows) > resp.RowsCount {
 		return nil, fmt.Errorf("invalid queue response: count=%d rows=%d redirect=%q",
 			resp.RowsCount, len(resp.Rows), resp.RowsRedirect)

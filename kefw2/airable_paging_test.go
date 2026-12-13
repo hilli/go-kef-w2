@@ -100,6 +100,9 @@ func TestGetPlayQueueRejectsIncompleteOrChangedPages(t *testing.T) {
 		{"too many initial rows", `{"rowsCount":1,"rows":[{"path":"one"},{"path":"two"}]}`, "", 0},
 		{"empty initial page", `{"rowsCount":2,"rows":[]}`, "", 0},
 		{"redirected queue", `{"rowsCount":0,"rowsRedirect":"elsewhere"}`, "", 0},
+		{"empty object", `{}`, "", 0},
+		{"null body", `null`, "", 0},
+		{"rows without count", `{"rows":[]}`, "", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -253,5 +256,16 @@ func TestFavoritesPageDiscoversService(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestGetPlayQueueAcceptsReportedEmptyQueue(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"rowsCount":0,"rows":[]}`))
+	}))
+	defer server.Close()
+	client := NewAirableClient(&KEFSpeaker{IPAddress: strings.TrimPrefix(server.URL, "http://")})
+	if queue, err := client.GetPlayQueue(); err != nil || queue == nil || queue.RowsCount != 0 {
+		t.Fatalf("reported empty queue = %+v, %v", queue, err)
 	}
 }

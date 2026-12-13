@@ -215,6 +215,27 @@ type RowsResponse struct {
 	Rows         []ContentItem `json:"rows"`
 	RowsRedirect string        `json:"rowsRedirect,omitempty"`
 	Roles        *ContentItem  `json:"roles,omitempty"`
+
+	// countReported records whether a decoded response included rowsCount,
+	// so a malformed body such as {} or null is not mistaken for an empty list.
+	countReported bool
+}
+
+// UnmarshalJSON decodes a rows response and records whether rowsCount was present.
+func (r *RowsResponse) UnmarshalJSON(data []byte) error {
+	type plain RowsResponse
+	var decoded struct {
+		plain
+		RowsCount *int `json:"rowsCount"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*r = RowsResponse(decoded.plain)
+	if decoded.RowsCount != nil {
+		r.RowsCount, r.countReported = *decoded.RowsCount, true
+	}
+	return nil
 }
 
 // SetDataResponse represents a response from the setData API.
