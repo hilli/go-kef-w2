@@ -2671,3 +2671,37 @@ func TestPlayerQueueBusyOrUncertainKeepsNavigationAndGlobalKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestPlayerHiddenQueueIgnoresQueueKeys(t *testing.T) {
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui.queue = newPlayerQueueUI()
+	m.ui.queue.current = playerQueueUIState{
+		Generation: 3, Ready: true, ReadyEpoch: 1, ModeKnown: true,
+		Snapshot: &playerQueueSnapshot{}, Items: []kefw2.ContentItem{{Title: "A"}, {Title: "B"}},
+	}
+	m.ui.pane = ModeQueue
+	m.ui.focus.Set(ModeQueue)
+	m.addExtension(m.ui.extension())
+	queueMessages := func(key tea.KeyPressMsg) int {
+		_, command := m.Update(key)
+		count := 0
+		for _, msg := range playerLayoutTestMessages(command) {
+			switch msg.(type) {
+			case playerQueueRemoveMsg, playerQueuePlayMsg, playerQueueMoveMsg:
+				count++
+			}
+		}
+		return count
+	}
+	m.Update(tea.WindowSizeMsg{Width: 59, Height: 24})
+	for _, key := range []tea.KeyPressMsg{{Code: tea.KeyDelete}, {Code: tea.KeyEnter}, {Code: 'j', Mod: tea.ModCtrl}} {
+		if queueMessages(key) != 0 {
+			t.Fatalf("%s acted on the hidden queue", key.String())
+		}
+	}
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if queueMessages(tea.KeyPressMsg{Code: tea.KeyDelete}) != 1 {
+		t.Fatal("Delete did not act on the visible queue")
+	}
+}

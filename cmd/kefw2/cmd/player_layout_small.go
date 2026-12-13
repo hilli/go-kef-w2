@@ -10,6 +10,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
+// playerTerminalTooSmall reports when the workspace is replaced by smallView,
+// so keys must not act on panes the user cannot see.
+func playerTerminalTooSmall(m *playerModel) bool {
+	return m.width < 60 || m.height < 18
+}
+
 func (ui *playerLayoutUI) smallView(m *playerModel, status []string) bloom.Child {
 	generation := m.generation
 	var epoch uint64

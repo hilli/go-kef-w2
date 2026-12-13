@@ -496,8 +496,9 @@ func (ui *playerLayoutUI) key(m *playerModel, key tea.KeyPressMsg) bool {
 		return true
 	}
 	focusID, focused := ui.focus.Current()
-	paneFocused := !focused || focusID == ui.pane || strings.HasPrefix(focusID, "queue-row-") ||
-		strings.HasPrefix(focusID, "discovery-row-") || strings.HasPrefix(focusID, "source-nav-")
+	// Pane keys never act on panes hidden by the too-small view.
+	paneFocused := !playerTerminalTooSmall(m) && (!focused || focusID == ui.pane || strings.HasPrefix(focusID, "queue-row-") ||
+		strings.HasPrefix(focusID, "discovery-row-") || strings.HasPrefix(focusID, "source-nav-"))
 	if paneFocused && ui.pane == playerPaneSources && ui.sourceNavKey(m, key) {
 		return true
 	}

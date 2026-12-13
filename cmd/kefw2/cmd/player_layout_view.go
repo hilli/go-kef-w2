@@ -115,7 +115,7 @@ func (ui *playerLayoutUI) workspaceView(m *playerModel, status []string, state p
 		now := ui.transportView(m, status, state, false)
 		return bloom.Column(bloom.Fill(now).ID(playerNowPlayingScope).Scope())
 	}
-	if m.width < 60 || m.height < 18 {
+	if playerTerminalTooSmall(m) {
 		return ui.smallView(m, status)
 	}
 	metadataWidth := m.width - playerBottomVolumeWidth(m.width) - 2
