@@ -1,19 +1,60 @@
 version: '3'
+
+vars:
+  VHS:
+    sh: |
+      if vhs --version >/dev/null 2>&1; then echo vhs
+      elif command -v mise >/dev/null 2>&1; then echo 'mise x github:charmbracelet/vhs@2 -- vhs'
+      else echo vhs; fi
+
 tasks:
   setup:
-    desc: Install dependencies
+    desc: Check VHS 2 and FFmpeg recording dependencies
     run: once
-    cmds:
-      - brew install vhs
+    preconditions:
+      - sh: '{{.VHS}} --version'
+        msg: Install VHS 2 (e.g. mise use -g github:charmbracelet/vhs@2).
+      - sh: "{{.VHS}} --version | grep -Eq 'vhs version v2[.]'"
+        msg: This tape requires VHS 2.
+      - sh: command -v ffmpeg
+        msg: Install FFmpeg and make ffmpeg available on PATH.
 
   record:
-    desc: Record kefw2.tape actions to docs/kefw2.gif (requires vhs, Music.app and JXA)
+    desc: Back up configuration and record the kefw2 demo with VHS 2 and Copilot CLI
     deps:
       - setup
+      - ":build"
     platforms: [darwin]
     cmds:
-      - rm -f ~/.config/kefw2/kefw2.yaml
-      - vhs kefw2.tape
+      - |
+        set -eu
+        real_home="$HOME"
+        config="$real_home/Library/Application Support/kefw2/kefw2.yaml"
+        mkdir -p "${config%/*}/demo-backups"
+        backup="$(mktemp -d "${config%/*}/demo-backups/record.XXXXXX")"
+        cp -p "$config" "$backup/kefw2.yaml"
+        printf 'Configuration backup: %s\n' "$backup/kefw2.yaml"
+
+        # kefw2 skill setup refuses symlinked paths such as /tmp -> /private/tmp; /tmp keeps paths short on screen.
+        demo="$(mktemp -d /tmp/kefw2-demo.XXXXXX)"
+        trap 'rm -rf "$demo"' EXIT
+        demo="$(cd "$demo" && pwd -P)"
+        demo_home="$demo/home"
+        demo_config="$demo_home/Library/Application Support/kefw2/kefw2.yaml"
+        mkdir -p "${demo_config%/*}" "$demo_home/.copilot"
+        cp -p "$config" "$demo_config"
+
+        # Copilot runs with an empty home, so it only knows kefw2 through the skill set up in the demo.
+        COPILOT_GITHUB_TOKEN="$(gh auth token)"
+        export COPILOT_GITHUB_TOKEN COPILOT_AUTO_UPDATE=false
+        export HOME="$demo_home"
+        export KEFW2_DEMO_CONFIG="$demo_config"
+        export PATH="{{.ROOT_DIR}}/bin:$PATH"
+        {{.VHS}} kefw2.tape
     preconditions:
-      - test -f ../bin/kefw2
-      - which vhs
+      - sh: command -v copilot
+        msg: Install GitHub Copilot CLI and make copilot available on PATH.
+      - sh: gh auth token >/dev/null
+        msg: Log in with gh auth login; the token authenticates the isolated Copilot CLI session.
+      - sh: test -f "$HOME/Library/Application Support/kefw2/kefw2.yaml"
+        msg: Configure a reachable default speaker before recording.

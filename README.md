@@ -2,7 +2,7 @@
 
 CLI, library and apps (planned) for controlling KEFs W2 platform based speakers over the network.
 
-![kefw2 demo](https://github.com/hilli/go-kef-w2/assets/11922/a79f17bc-9c27-4b79-9f59-7be626265483)
+![kefw2 interactive player demo](https://github.com/user-attachments/assets/abcb1212-1456-4272-a12d-8309691bfcb9)
 
 ## Command line tool
 
@@ -333,6 +333,13 @@ has no JSON interface.
 kefw2 player
 kefw2 --speaker "Living Room" player
 ```
+
+<p>
+  <img width="49%" alt="Player layout with Sources, Discover and Queue panes above Now Playing with cover art and Volume" src="https://github.com/user-attachments/assets/f240b199-9d6b-4866-bf42-205c350bbb58" />
+  <img width="49%" alt="Command palette (Ctrl+P) listing settings, equalizer, speaker and input commands" src="https://github.com/user-attachments/assets/f9917a99-a9ea-4aba-9bd1-41c18cea17d1" />
+  <img width="49%" alt="Equalizer dialog for the Wi-Fi input with treble, bass extension, balance, desk and wall compensation and subwoofer settings" src="https://github.com/user-attachments/assets/6edf4c31-0e68-44d8-802a-cfade60f061e" />
+  <img width="49%" alt="Full-screen Now Playing with large cover art, track details and playback controls" src="https://github.com/user-attachments/assets/635720cf-ec8f-4c39-bbb4-0a5a9a612a95" />
+</p>
 
 The pane arrangement is saved in `player-layout.yaml` next to the
 configuration file. Launching the player does not change the
