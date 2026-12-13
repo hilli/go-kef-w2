@@ -153,8 +153,7 @@ Sleep 3s
 Enter
 Wait+Line@30s /demo>/
 
-# Queue management, saving and playback. Saved podcast queues on main lose
-# Airable playback context, so play the live queue without reloading it.
+# Queue management, saving and playback.
 Ctrl+L
 Type "kefw2 queue list"
 Enter
