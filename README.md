@@ -421,7 +421,7 @@ select it in the queue and press Enter; enqueueing alone does not start playback
 | Settings | Click Settings or `Ctrl+,` where supported; arrows/Tab select, Enter opens/toggles, Esc returns/closes |
 | Equalizer | `E`, Settings → Equalizer or Commands; arrows adjust drafts, `a` applies, `r` reloads, Esc cancels |
 | Command palette | `Ctrl+Shift+P`, or `Ctrl+P` fallback; type to fuzzy-filter actions, arrows select, Enter runs, Esc closes |
-| Panes | `p` opens Move, Resize, Zoom and Reset; `z` toggles zoom on the focused pane |
+| Panes | `p` opens Move, Resize, Zoom and Reset; `z` toggles zoom, which follows focus |
 | Full-screen Now Playing | `n` expands cover art and details; `n` or Esc returns |
 | Playback / volume | Space toggles; `X` stops; `[` / `]` skip; `,` / `.` seek; `+` / `-` adjust volume; `m` toggles mute |
 | Errors | `R` retries a failed volume change when offered; `D` dismisses control/volume errors |
@@ -439,8 +439,11 @@ failed discovery read, not a playback, favorite or enqueue action.
 When details fill the right-hand pane, `Q` shows the queue there and pressing
 it again returns to discovery. With queue
 focus, Enter plays, Delete removes, `c` prompts to clear (`y` confirms), `h`
-toggles shuffle, and `t` cycles repeat. Use `r` to reload an uncertain queue
-and `a` to acknowledge it after reviewing the refreshed result. Moves check
+toggles shuffle, and `t` cycles repeat (both wait until the current mode is
+known). Use `r` to reload an uncertain queue
+and `a` to acknowledge it after reviewing the refreshed result. The queue and
+mode refresh automatically when another controller changes them and after the
+connection recovers. Moves check
 for intervening changes but cannot guarantee atomicity against another controller.
 
 Settings consolidates speaker/input selection, UPnP server and index management,

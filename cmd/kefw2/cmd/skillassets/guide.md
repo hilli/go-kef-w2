@@ -241,8 +241,10 @@ playback, favorite or enqueue action.
 `Q` focuses the queue; when details fill the right-hand pane, press it again
 to return to discovery. `i` opens details. With queue focus, `Ctrl+k` / `Ctrl+j` reorder the
 selected row, Enter plays, Delete removes, `c` prompts to clear (`y` confirms),
-`h` toggles shuffle, and `t` cycles repeat. Use `r` to reload an uncertain
-queue and `a` to acknowledge it after reviewing the refreshed result. Moves
+`h` toggles shuffle, and `t` cycles repeat once the current mode is known. Use
+`r` to reload an uncertain queue and `a` to acknowledge it after reviewing the
+refreshed result. The queue and mode refresh automatically after changes from
+another controller and after reconnecting. Moves
 check for intervening changes but cannot guarantee atomicity against another
 controller.
 Podcast queue rows show `Podcast: Episode` when the speaker supplies the show
@@ -288,7 +290,7 @@ disabled actions explain their requirements. Each supported input, including
 confirmation dialogs still apply. Ctrl+k/Ctrl+j remain queue-reordering keys.
 
 `p` opens the pane menu (Move, Resize, Zoom, Reset); `z` toggles zoom on the
-focused pane. In the menu, `m` moves, `r` resizes, `z` zooms and uppercase `R`
+focused pane, and the zoomed view follows focus. In the menu, `m` moves, `r` resizes, `z` zooms and uppercase `R`
 resets the arrangement, `b` swaps Now Playing and Volume, and `a` toggles
 reduced motion (panes snap instead of gliding into place). Use Left/Right and
 Enter to commit, Esc to cancel.

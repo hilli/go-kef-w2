@@ -379,8 +379,8 @@ func (ui *playerLayoutUI) view(m *playerModel) tea.View {
 func (ui *playerLayoutUI) panes(m *playerModel) bloom.Child {
 	arrangement := ui.arrangementView()
 	order := arrangement.Order
-	if ui.zoom != "" {
-		return ui.framedPane(m, ui.zoom)
+	if ui.zoomed {
+		return ui.framedPane(m, ui.pane)
 	}
 	if m.width < 90 {
 		pane := ui.pane
@@ -389,7 +389,10 @@ func (ui *playerLayoutUI) panes(m *playerModel) bloom.Child {
 		}
 		return ui.framedPane(m, pane)
 	}
-	if m.width < 120 {
+	// Saved widths come from wider terminals too; fall back to the compact
+	// presentation instead of letting fixed panes overflow the screen.
+	compact := m.width < 120 || !playerArrangementFits(arrangement, m.width)
+	if compact {
 		pane := ui.pane
 		if pane != ModeQueue && pane != playerPaneDetails {
 			pane = playerPaneDiscover
@@ -418,15 +421,15 @@ func (ui *playerLayoutUI) panes(m *playerModel) bloom.Child {
 			visible = playerPaneDetails
 		}
 		pane := ui.framedPane(m, visible)
-		if id == playerPaneDiscover || (m.width < 120 && id != playerPaneSources) {
+		if id == playerPaneDiscover || (compact && id != playerPaneSources) {
 			minimum := arrangement.Width[id]
-			if m.width < 120 {
+			if compact {
 				minimum = 38
 			}
 			children = append(children, ui.dockSlot(id, bloom.Fill(pane).Min(minimum)))
 		} else {
 			width := arrangement.Width[id]
-			if m.width < 120 {
+			if compact {
 				width = min(width, m.width/2)
 				if id == playerPaneSources {
 					width = min(width, m.width/3)
@@ -436,6 +439,14 @@ func (ui *playerLayoutUI) panes(m *playerModel) bloom.Child {
 		}
 	}
 	return bloom.Row(children...)
+}
+
+func playerArrangementFits(arrangement playerArrangement, width int) bool {
+	needed := len(arrangement.Order) - 1
+	for _, id := range arrangement.Order {
+		needed += arrangement.Width[id]
+	}
+	return needed <= width
 }
 
 // dockSlot uses Bloom layout animation so reordered panes glide into place.

@@ -344,7 +344,8 @@ func (m *playerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, m.updateMessage(msg.message)
-	case watchUpdate, playerMaxVolumeResult, playerInfoResult, playerSessionFailure, playerStatusRefreshedResult, playerArtworkResult:
+	case watchUpdate, playerMaxVolumeResult, playerInfoResult, playerSessionFailure, playerStatusRefreshedResult,
+		playerArtworkResult, playerQueueEventMsg:
 		// Speaker results must arrive through a generation-scoped envelope.
 		return m, nil
 	default:
@@ -458,32 +459,38 @@ func (m *playerModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	if m.chooserOpen {
 		return m.handleChooserKey(msg)
 	}
-	if command, handled := m.dispatchExtensions(msg); handled {
+	command, handled := m.dispatchExtensions(msg)
+	if handled {
 		return command
 	}
 	switch key {
 	case "q":
-		return tea.Quit
+		return tea.Batch(command, tea.Quit)
 	case "S":
 		m.openSpeakerChooser()
 	case "r":
 		if m.target != nil && m.connection == playerUnavailable {
-			return m.selectSpeaker(*m.target, true)
+			return tea.Batch(command, m.selectSpeaker(*m.target, true))
 		}
 	}
-	return nil
+	return command
 }
 
+// dispatchExtensions stops at the first extension that consumes msg, but keeps
+// commands from earlier extensions, such as Bloom animation ticks.
 func (m *playerModel) dispatchExtensions(msg tea.Msg) (tea.Cmd, bool) {
+	var commands []tea.Cmd
 	for _, extension := range m.extensions {
 		if extension.update == nil {
 			continue
 		}
-		if command, handled := extension.update(m, msg); handled {
-			return command, true
+		command, handled := extension.update(m, msg)
+		commands = append(commands, command)
+		if handled {
+			return tea.Batch(commands...), true
 		}
 	}
-	return nil, false
+	return tea.Batch(commands...), false
 }
 
 func (m *playerModel) notifyExtensions(msg tea.Msg) tea.Cmd {

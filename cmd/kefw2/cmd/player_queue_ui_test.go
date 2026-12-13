@@ -22,6 +22,7 @@ import (
 
 type playerQueueUIHarness struct {
 	model   *playerModel
+	t       *testing.T
 	ui      *playerQueueUI
 	factory *fakePlayerFactory
 	notices []playerNoticeMsg
@@ -37,7 +38,7 @@ func newPlayerQueueUIHarness(t *testing.T, clients map[string]*playerQueueFake) 
 			return clients[target.IPAddress]
 		}
 	}
-	harness := &playerQueueUIHarness{model: model, ui: ui, factory: factory}
+	harness := &playerQueueUIHarness{t: t, model: model, ui: ui, factory: factory}
 	model.addExtension(ui.extension())
 	model.addExtension(playerExtension{update: func(_ *playerModel, msg tea.Msg) (tea.Cmd, bool) {
 		if notice, ok := msg.(playerNoticeMsg); ok {
@@ -77,8 +78,14 @@ func (h *playerQueueUIHarness) startConnecting(target playerSpeaker, generation 
 	return command
 }
 
+// ready delivers fresh status and runs any reload it starts, as the program would.
 func (h *playerQueueUIHarness) ready(generation uint64) {
-	h.dispatch(playerScopedMsg{generation: generation, message: watchUpdate{kind: watchSnapshotUpdate}})
+	h.t.Helper()
+	if command := h.dispatch(playerScopedMsg{
+		generation: generation, message: watchUpdate{kind: watchSnapshotUpdate},
+	}); command != nil {
+		h.deliver(h.t, command)
+	}
 }
 
 func (h *playerQueueUIHarness) offline() {
@@ -293,9 +300,10 @@ func TestPlayerQueueUIDisconnectDropsQueuedMutation(t *testing.T) {
 			held.release()
 			h.deliver(t, command)
 			state = h.ui.state()
+			// The second read is the recovery refresh; a preflight would add a third.
 			if !state.Ready || state.Busy || state.Uncertain ||
 				!errors.Is(state.Err, errPlayerQueueStatusUnavailable) ||
-				fake.queueReads != 1 || len(fake.moves) != 0 || len(h.notices) != 0 {
+				fake.queueReads != 2 || len(fake.moves) != 0 || len(h.notices) != 0 {
 				t.Fatalf("dropped queued mutation: state=%+v reads=%d moves=%v notices=%v",
 					state, fake.queueReads, fake.moves, h.notices)
 			}
@@ -1245,5 +1253,82 @@ func TestPlayerQueueUIWorkerContextCancelsHTTP(t *testing.T) {
 	h.deliver(t, command)
 	if writes.Load() != 0 || len(h.notices) != 0 {
 		t.Fatalf("canceled queue load wrote to speaker: writes=%d notices=%v", writes.Load(), h.notices)
+	}
+}
+
+func TestPlayerQueueUIRejectsModeTogglesWhileModeUnknown(t *testing.T) {
+	fake := newPlayerQueueFake(playerQueueTestItem("A", "a"))
+	fake.modeErrors = map[int]error{1: errors.New("mode read failed")}
+	h := newPlayerQueueUIHarness(t, map[string]*playerQueueFake{"a": fake})
+	h.deliver(t, h.start(playerSpeaker{IPAddress: "a"}, 1))
+	epoch := h.ui.state().ReadyEpoch
+	if h.ui.state().ModeKnown || epoch == 0 {
+		t.Fatalf("setup: %+v", h.ui.state())
+	}
+	for _, msg := range []tea.Msg{
+		playerQueueShuffleMsg{Generation: 1, ReadyEpoch: epoch, Enabled: true},
+		playerQueueRepeatMsg{Generation: 1, ReadyEpoch: epoch, Mode: "one"},
+	} {
+		if command := h.dispatch(msg); command != nil {
+			h.deliver(t, command)
+		}
+		if !errors.Is(h.ui.state().Err, errPlayerQueueModeUnknown) || len(fake.modes) != 0 {
+			t.Fatalf("%T with unknown mode: state=%+v writes=%v", msg, h.ui.state(), fake.modes)
+		}
+	}
+}
+
+func TestPlayerQueueUISpeakerEventsRefreshRowsAndMode(t *testing.T) {
+	fake := newPlayerQueueFake(playerQueueTestItem("A", "a"))
+	h := newPlayerQueueUIHarness(t, map[string]*playerQueueFake{"a": fake})
+	h.deliver(t, h.start(playerSpeaker{IPAddress: "a"}, 1))
+	if command := h.dispatch(playerQueueEventMsg{}); command != nil {
+		t.Fatal("unscoped queue event started a load")
+	}
+	fake.mu.Lock()
+	fake.rows = append(fake.rows, playerQueueTestItem("External", "b"))
+	fake.version++
+	fake.mode = kefw2.PlayModeShuffle
+	fake.mu.Unlock()
+	h.deliver(t, h.dispatch(playerScopedMsg{generation: 1, message: playerQueueEventMsg{}}))
+	state := h.ui.state()
+	if !reflect.DeepEqual(playerQueueTestTitles(state.Items), []string{"A", "External"}) ||
+		!state.ModeKnown || !state.Mode.Shuffle || fake.queueReads != 2 {
+		t.Fatalf("queue event did not refresh rows and mode: %+v, reads=%d", state, fake.queueReads)
+	}
+}
+
+func TestPlayerQueueUIRecoveryRefreshesAndKeepsErrors(t *testing.T) {
+	fake := newPlayerQueueFake(playerQueueTestItem("A", "a"))
+	h := newPlayerQueueUIHarness(t, map[string]*playerQueueFake{"a": fake})
+	h.deliver(t, h.start(playerSpeaker{IPAddress: "a"}, 1))
+	h.ready(1)
+	if fake.queueReads != 1 {
+		t.Fatalf("ordinary status refreshed the queue: reads=%d", fake.queueReads)
+	}
+	h.offline()
+	fake.mu.Lock()
+	fake.rows = append(fake.rows, playerQueueTestItem("Missed", "b"))
+	fake.version++
+	fake.mu.Unlock()
+	failure := errors.New("earlier action failed")
+	h.ui.current.Err = failure
+	h.ready(1)
+	state := h.ui.state()
+	if fake.queueReads != 2 || !reflect.DeepEqual(playerQueueTestTitles(state.Items), []string{"A", "Missed"}) {
+		t.Fatalf("recovery did not refresh the queue: %+v, reads=%d", state, fake.queueReads)
+	}
+	if !errors.Is(state.Err, failure) {
+		t.Fatalf("automatic refresh cleared the error: %v", state.Err)
+	}
+	h.deliver(t, h.dispatch(playerQueueLoadMsg{Generation: 1}))
+	if h.ui.state().Err != nil {
+		t.Fatalf("requested reload kept the error: %v", h.ui.state().Err)
+	}
+	other := newPlayerQueueFake(playerQueueTestItem("B", "b"))
+	h.ui.makeClient = func(context.Context, playerSpeaker) playerQueueClient { return other }
+	h.deliver(t, h.start(playerSpeaker{IPAddress: "b"}, 2))
+	if other.queueReads != 1 {
+		t.Fatalf("a new session's first status refreshed the queue again: reads=%d", other.queueReads)
 	}
 }

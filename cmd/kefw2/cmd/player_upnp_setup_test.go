@@ -292,7 +292,7 @@ func TestPlayerUPnPReadyLibraryEnablesSearchKeys(t *testing.T) {
 	d.upnp = playerUPnPSetup{config: cfg, checked: true, summary: playerUPnPSummarize(playerUPnPTestIndex(cfg, "A"))}
 	m.ui.pane = playerPaneDiscover
 	m.ui.focus.Set(playerPaneDiscover)
-	m.ui.zoom = playerPaneDiscover
+	m.ui.zoomed = true
 	m.addExtension(m.ui.extension())
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	if content := ansi.Strip(m.View().Content); !strings.Contains(content, "✓ LIBRARY Plex · 1 tracks") {

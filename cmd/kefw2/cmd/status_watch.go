@@ -71,7 +71,7 @@ func runStatusWatch(cmd *cobra.Command, _ []string) error {
 		read:   func(ctx context.Context) (statusSnapshot, error) { return readDisplayStatus(ctx, speaker) },
 		action: func(ctx context.Context, key string) error { return controlWatch(ctx, speaker, key) },
 		events: func(ctx context.Context, refresh chan<- struct{}, health chan<- error) {
-			followWatchEvents(ctx, &eventSpeaker, refresh, health)
+			followWatchEvents(ctx, &eventSpeaker, refresh, nil, health)
 		},
 		after: time.After,
 	}
@@ -177,6 +177,15 @@ func performWatchAction(ctx context.Context, deps watchDependencies, key string,
 	return emit(watchUpdate{kind: watchActionUpdate, err: err})
 }
 
+func watchQueueEvent(event kefw2.Event) bool {
+	switch event.Type() {
+	case kefw2.EventTypePlayMode, kefw2.EventTypePlaylist:
+		return true
+	default:
+		return false
+	}
+}
+
 func signalWatchRefresh(refresh chan<- struct{}) {
 	select {
 	case refresh <- struct{}{}:
@@ -184,7 +193,12 @@ func signalWatchRefresh(refresh chan<- struct{}) {
 	}
 }
 
-func followWatchEvents(ctx context.Context, speaker *kefw2.KEFSpeaker, refresh chan<- struct{}, health chan<- error) {
+// followWatchEvents signals refresh for status events. When queueChanged is
+// non-nil it also follows the play queue and shuffle/repeat mode, signaling
+// queueChanged instead of refresh for those.
+func followWatchEvents(
+	ctx context.Context, speaker *kefw2.KEFSpeaker, refresh, queueChanged chan<- struct{}, health chan<- error,
+) {
 	report := func(err error) {
 		select {
 		case health <- err:
@@ -192,7 +206,7 @@ func followWatchEvents(ctx context.Context, speaker *kefw2.KEFSpeaker, refresh c
 		}
 	}
 	for ctx.Err() == nil {
-		err := watchEventConnection(ctx, speaker, refresh, report)
+		err := watchEventConnection(ctx, speaker, refresh, queueChanged, report)
 		if ctx.Err() != nil {
 			return
 		}
@@ -208,7 +222,7 @@ func followWatchEvents(ctx context.Context, speaker *kefw2.KEFSpeaker, refresh c
 }
 
 func watchEventConnection(
-	ctx context.Context, speaker *kefw2.KEFSpeaker, refresh chan<- struct{}, report func(error),
+	ctx context.Context, speaker *kefw2.KEFSpeaker, refresh, queueChanged chan<- struct{}, report func(error),
 ) error {
 	subscriptions := []kefw2.EventSubscription{
 		{Path: "settings:/kef/play/physicalSource", Type: watchItemWithValue},
@@ -217,6 +231,12 @@ func watchEventConnection(
 		{Path: "settings:/mediaPlayer/mute", Type: watchItemWithValue},
 		{Path: "player:player/data", Type: watchItemWithValue},
 		{Path: "player:player/data/playTime", Type: watchItemWithValue},
+	}
+	if queueChanged != nil {
+		subscriptions = append(subscriptions,
+			kefw2.EventSubscription{Path: "settings:/mediaPlayer/playMode", Type: watchItemWithValue},
+			kefw2.EventSubscription{Path: "playlists:pq/getitems", Type: "rows"},
+		)
 	}
 	var lastFailure string
 	observe := func(err error) {
@@ -247,8 +267,12 @@ func watchEventConnection(
 				err = errors.New("event stream ended")
 			}
 			return err
-		case <-client.Events():
-			signalWatchRefresh(refresh)
+		case event := <-client.Events():
+			if queueChanged != nil && watchQueueEvent(event) {
+				signalWatchRefresh(queueChanged)
+			} else {
+				signalWatchRefresh(refresh)
+			}
 		}
 	}
 }

@@ -111,6 +111,22 @@ func (s *watchPlayerSession) watch(target playerSpeaker) {
 	statusSpeaker := target.newSpeaker()
 	eventSpeaker := target.newSpeaker()
 	var refreshSequence uint64
+	queueChanged := make(chan struct{}, 1)
+	forwarded := make(chan struct{})
+	go func() {
+		defer close(forwarded)
+		for {
+			select {
+			case <-s.ctx.Done():
+				return
+			case <-queueChanged:
+				if !s.send(playerQueueEventMsg{}) {
+					return
+				}
+			}
+		}
+	}()
+	defer func() { <-forwarded }()
 	deps := watchDependencies{
 		read: func(ctx context.Context) (statusSnapshot, error) { return readStatus(ctx, statusSpeaker) },
 		action: func(context.Context, string) error {
@@ -118,7 +134,7 @@ func (s *watchPlayerSession) watch(target playerSpeaker) {
 			return nil
 		},
 		events: func(ctx context.Context, refresh chan<- struct{}, health chan<- error) {
-			followWatchEvents(ctx, eventSpeaker, refresh, health)
+			followWatchEvents(ctx, eventSpeaker, refresh, queueChanged, health)
 		},
 		after: time.After,
 	}

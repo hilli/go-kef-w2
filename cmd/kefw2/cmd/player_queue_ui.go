@@ -147,6 +147,7 @@ type playerQueueUI struct {
 	inFlightWrite  *playerQueueUIOperation
 	reviewMode     bool
 	refreshPending bool
+	readied        bool
 	playInFlight   bool
 	playStatusSeq  uint64
 	playing        kefw2.PlayerData
@@ -155,6 +156,7 @@ type playerQueueUI struct {
 var (
 	errPlayerQueueStatusUnavailable = errors.New("speaker status unavailable or stale; wait for fresh status and retry")
 	errPlayerQueueStaleStatus       = errors.New("speaker status changed; review and retry the queue action")
+	errPlayerQueueModeUnknown       = errors.New("shuffle and repeat state is unknown; refresh the queue and retry")
 )
 
 func newPlayerQueueUI() *playerQueueUI {
@@ -180,6 +182,7 @@ func (u *playerQueueUI) state() playerQueueUIState {
 
 const (
 	playerQueueUILoad        = "load queue"
+	playerQueueUIRefresh     = "refresh queue"
 	playerQueueUIPlay        = "play queue item"
 	playerQueueUIMove        = "move queue item"
 	playerQueueUIRemove      = "remove queue item"
@@ -194,6 +197,10 @@ type playerQueueUIOutcome struct {
 	err     error
 	modeErr error
 }
+
+// playerQueueEventMsg reports that the speaker's queue or play mode changed,
+// possibly through another controller.
+type playerQueueEventMsg struct{}
 
 type playerQueueUIResultMsg struct {
 	generation uint64
@@ -213,13 +220,14 @@ func (u *playerQueueUI) update(m *playerModel, message tea.Msg) (tea.Cmd, bool) 
 		u.statusUnavailable()
 		return nil, false
 	case watchUpdate:
-		u.watch(m, msg)
-		return nil, false
+		return u.watch(m, msg), false
 	case playerStatusRefreshCompletedMsg:
 		u.statusRefreshCompleted(m, msg)
 		return nil, false
 	case playerDiscoveryQueueChangedMsg:
 		return u.discoveryChanged(msg), true
+	case playerQueueEventMsg:
+		return u.invalidate(m.generation), true
 	case playerQueueUIResultMsg:
 		return u.complete(m, msg), true
 	default:
@@ -227,18 +235,24 @@ func (u *playerQueueUI) update(m *playerModel, message tea.Msg) (tea.Cmd, bool) 
 	}
 }
 
-func (u *playerQueueUI) watch(m *playerModel, msg watchUpdate) {
+func (u *playerQueueUI) watch(m *playerModel, msg watchUpdate) tea.Cmd {
 	if u.active == nil || u.active.generation != m.generation {
-		return
+		return nil
 	}
+	var reload tea.Cmd
 	switch msg.kind {
 	case watchSnapshotUpdate:
 		if msg.err != nil || m.session == nil || u.active.ctx.Err() != nil ||
 			m.connection != playerReady || m.readErr != nil || m.snapshot == nil {
 			u.statusUnavailable()
-			return
+			return nil
 		}
 		if !u.current.Ready {
+			// Queue events may have been missed while status was unavailable.
+			if u.readied {
+				reload = u.invalidate(m.generation)
+			}
+			u.readied = true
 			u.nextReadyEpoch++
 			if u.nextReadyEpoch == 0 {
 				u.nextReadyEpoch++
@@ -260,6 +274,7 @@ func (u *playerQueueUI) watch(m *playerModel, msg watchUpdate) {
 			u.statusUnavailable()
 		}
 	}
+	return reload
 }
 
 func (u *playerQueueUI) start(m *playerModel, msg playerSessionStartedMsg) tea.Cmd {
@@ -314,6 +329,7 @@ func (u *playerQueueUI) reset(_ *playerModel) {
 	u.inFlightWrite = nil
 	u.reviewMode = false
 	u.refreshPending = false
+	u.readied = false
 	u.playInFlight = false
 	u.playStatusSeq = 0
 	u.playing = kefw2.PlayerData{}
@@ -341,14 +357,20 @@ func (u *playerQueueUI) statusRefreshCompleted(m *playerModel, msg playerStatusR
 }
 
 func (u *playerQueueUI) discoveryChanged(msg playerDiscoveryQueueChangedMsg) tea.Cmd {
-	if u.active == nil || u.active.generation != msg.generation {
+	return u.invalidate(msg.generation)
+}
+
+// invalidate reloads the queue after it changed elsewhere, coalescing with an
+// operation already in flight.
+func (u *playerQueueUI) invalidate(generation uint64) tea.Cmd {
+	if u.active == nil || u.active.generation != generation {
 		return nil
 	}
 	if u.current.Busy {
 		u.refreshPending = true
 		return nil
 	}
-	return u.load(u.active)
+	return u.refresh(u.active)
 }
 
 func (u *playerQueueUI) stop(_ *playerModel) []<-chan struct{} {
@@ -439,6 +461,12 @@ func (u *playerQueueUI) authorizeMode(m *playerModel, generation, epoch uint64) 
 	}
 	if epoch == 0 || epoch != u.current.ReadyEpoch {
 		u.current.Err = errPlayerQueueStaleStatus
+		return nil, false
+	}
+	// Toggles are computed from the displayed mode, so an unknown mode could
+	// silently reset the other setting.
+	if !u.current.ModeKnown {
+		u.current.Err = errPlayerQueueModeUnknown
 		return nil, false
 	}
 	return worker, true
@@ -534,7 +562,17 @@ func (u *playerQueueUI) acknowledge(m *playerModel, msg playerQueueAcknowledgeMs
 }
 
 func (u *playerQueueUI) load(worker *playerQueueUIWorker) tea.Cmd {
-	return u.launch(worker, playerQueueUILoad, func(ctx context.Context, queue *playerQueue) playerQueueUIOutcome {
+	return u.read(worker, playerQueueUILoad)
+}
+
+// refresh rereads the queue after it changed elsewhere. Unlike a requested
+// load it keeps the current error, such as a dropped action's explanation.
+func (u *playerQueueUI) refresh(worker *playerQueueUIWorker) tea.Cmd {
+	return u.read(worker, playerQueueUIRefresh)
+}
+
+func (u *playerQueueUI) read(worker *playerQueueUIWorker, action string) tea.Cmd {
+	return u.launch(worker, action, func(ctx context.Context, queue *playerQueue) playerQueueUIOutcome {
 		snapshot, queueErr := queue.Read(ctx)
 		mode, modeErr := queue.ReadMode(ctx)
 		result := playerQueueResult{Snapshot: snapshot}
@@ -583,7 +621,7 @@ func (u *playerQueueUI) launch(
 	requestID := u.nextRequestID
 	u.inFlightID = requestID
 	u.current.Busy = true
-	u.current.Loading = action == playerQueueUILoad
+	u.current.Loading = action == playerQueueUILoad || action == playerQueueUIRefresh
 	finished := make(chan struct{})
 	outcomes := make(chan playerQueueUIOutcome, 1)
 	worker.jobs = append(worker.jobs, finished)
@@ -635,8 +673,8 @@ func (u *playerQueueUI) complete(m *playerModel, msg playerQueueUIResultMsg) tea
 		}
 	}
 	switch msg.action {
-	case playerQueueUILoad:
-		u.completeLoad(msg.outcome)
+	case playerQueueUILoad, playerQueueUIRefresh:
+		u.completeLoad(msg.outcome, msg.action == playerQueueUILoad)
 	case playerQueueUIAcknowledge:
 		u.completeAcknowledgement(msg.outcome)
 	default:
@@ -645,12 +683,12 @@ func (u *playerQueueUI) complete(m *playerModel, msg playerQueueUIResultMsg) tea
 	u.updatePlayingIndex()
 	if u.refreshPending {
 		u.refreshPending = false
-		return u.load(u.active)
+		return u.refresh(u.active)
 	}
 	return nil
 }
 
-func (u *playerQueueUI) completeLoad(outcome playerQueueUIOutcome) {
+func (u *playerQueueUI) completeLoad(outcome playerQueueUIOutcome, requested bool) {
 	u.current.Snapshot = outcome.result.Snapshot
 	if outcome.err != nil {
 		if u.current.Uncertain {
@@ -658,7 +696,7 @@ func (u *playerQueueUI) completeLoad(outcome playerQueueUIOutcome) {
 		} else {
 			u.current.Err = outcome.err
 		}
-	} else if !u.current.Uncertain {
+	} else if requested && !u.current.Uncertain {
 		u.current.Err = nil
 	}
 	u.current.ModeErr = outcome.modeErr

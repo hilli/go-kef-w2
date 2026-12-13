@@ -42,7 +42,7 @@ type playerLayoutUI struct {
 	arrangement         playerArrangement
 	preview             playerArrangement
 	pane                string
-	zoom                string
+	zoomed              bool
 	fullNowPlaying      bool
 	menu                bool
 	help                bool
@@ -250,8 +250,23 @@ func (ui *playerLayoutUI) update(m *playerModel, msg tea.Msg) (tea.Cmd, bool) {
 			ui.updatePaletteInput(msg)
 			return tea.Batch(ui.root.Update(msg), ui.takeOutbound()), false
 		}
+		if _, paste := msg.(tea.PasteMsg); paste && ui.searchAcceptsPaste() {
+			var command tea.Cmd
+			ui.search, command = ui.search.Update(msg)
+			return tea.Batch(ui.root.Update(msg), command), true
+		}
 		return ui.root.Update(msg), false
 	}
+}
+
+// searchAcceptsPaste mirrors key(): modal dialogs take precedence over search.
+func (ui *playerLayoutUI) searchAcceptsPaste() bool {
+	if !ui.searchActive || ui.sourceOpen || ui.help || ui.queueClear != nil || ui.settings ||
+		(ui.eq != nil && ui.eq.opened) {
+		return false
+	}
+	return ui.discovery == nil ||
+		(ui.discovery.presentation().confirmation == nil && ui.discovery.presentation().searchable())
 }
 
 func (ui *playerLayoutUI) save(resetInvalid bool) {
@@ -367,8 +382,8 @@ func (ui *playerLayoutUI) key(m *playerModel, key tea.KeyPressMsg) bool {
 			ui.focus.Pop()
 			return true
 		}
-		if !ui.fullNowPlaying && ui.zoom != "" {
-			ui.zoom = ""
+		if !ui.fullNowPlaying && ui.zoomed {
+			ui.zoomed = false
 			return true
 		}
 	}
@@ -909,6 +924,9 @@ func (ui *playerLayoutUI) queueKey(key tea.KeyPressMsg) bool {
 			playerLayoutKeyBackspace, "c", "h", "t"}, key.String()) {
 		return true
 	}
+	if !state.ModeKnown && (key.String() == "h" || key.String() == "t") {
+		return true
+	}
 	switch key.String() {
 	case "up", "k":
 		ui.queueIndex = max(0, ui.queueIndex-1)
@@ -954,12 +972,10 @@ func (ui *playerLayoutUI) queueKey(key tea.KeyPressMsg) bool {
 	return true
 }
 
+// Zoom shows the focused pane, so moving focus while zoomed switches the
+// zoomed pane rather than leaving input on a hidden pane.
 func (ui *playerLayoutUI) zoomPane() {
-	if ui.zoom == ui.pane {
-		ui.zoom = ""
-	} else {
-		ui.zoom = ui.pane
-	}
+	ui.zoomed = !ui.zoomed
 }
 
 func (ui *playerLayoutUI) startMode(mode string) {

@@ -249,11 +249,11 @@ func TestPlayerLayoutKeyboardPreviewAndZoom(t *testing.T) {
 		t.Fatal("escape committed preview")
 	}
 	m.Update(tea.KeyPressMsg{Code: 'z'})
-	if m.ui.zoom != m.ui.pane {
+	if !m.ui.zoomed {
 		t.Fatal("zoom did not select the focused pane")
 	}
 	m.Update(tea.KeyPressMsg{Code: 'z'})
-	if m.ui.zoom != "" || !reflect.DeepEqual(m.ui.arrangement, before) {
+	if m.ui.zoomed || !reflect.DeepEqual(m.ui.arrangement, before) {
 		t.Fatal("unzoom did not restore the arrangement")
 	}
 	if _, err := os.Stat(m.ui.path); !os.IsNotExist(err) {
@@ -586,7 +586,7 @@ func TestPlayerQueueRecoverySeparatesAndHighlightsAvailableActions(t *testing.T)
 				Generation: 9, Snapshot: snapshot, Ready: true, Uncertain: true,
 				ReviewReady: reviewReady, ReviewID: 42, Err: errPlayerQueueUncertain,
 			}
-			m.ui.pane, m.ui.zoom = ModeQueue, ModeQueue
+			m.ui.pane, m.ui.zoomed = ModeQueue, true
 			m.ui.focus.Set(ModeQueue)
 			m.addExtension(m.ui.extension())
 			m.Update(tea.WindowSizeMsg{Width: 80, Height: 40})
@@ -2037,7 +2037,7 @@ func TestPlayerDiscoveryOfflineDisablesWritesButAllowsFavoritesRead(t *testing.T
 	m.ui.discovery = newPlayerDiscoveryUI()
 	m.ui.discovery.selection = 0
 	m.ui.discovery.state.page.items = []kefw2.ContentItem{{Title: "Station", Type: kefw2.ContentTypeAudio}}
-	m.ui.pane, m.ui.zoom = playerPaneDiscover, playerPaneDiscover
+	m.ui.pane, m.ui.zoomed = playerPaneDiscover, true
 	m.ui.focus.Set(playerPaneDiscover)
 	m.addExtension(m.ui.extension())
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
@@ -2084,7 +2084,7 @@ func TestPlayerQueueOfflineDisablesWritesAndKeepsReload(t *testing.T) {
 	m.ui.queue.current = playerQueueUIState{Snapshot: &playerQueueSnapshot{
 		rows: []kefw2.ContentItem{{Title: "Track"}},
 	}, ModeKnown: true}
-	m.ui.pane, m.ui.zoom = ModeQueue, ModeQueue
+	m.ui.pane, m.ui.zoomed = ModeQueue, true
 	m.ui.focus.Set(ModeQueue)
 	m.addExtension(m.ui.extension())
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
@@ -2124,7 +2124,7 @@ func TestPlayerQueueModeRequestsCaptureReadinessEpoch(t *testing.T) {
 	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.queue = newPlayerQueueUI()
 	m.ui.queue.current = playerQueueUIState{Generation: 3, Ready: true, ReadyEpoch: 42, ModeKnown: true}
-	m.ui.pane, m.ui.zoom = ModeQueue, ModeQueue
+	m.ui.pane, m.ui.zoomed = ModeQueue, true
 	m.ui.focus.Set(ModeQueue)
 	m.addExtension(m.ui.extension())
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
@@ -2158,7 +2158,7 @@ func TestPlayerDiscoveryUPnPCapabilitiesAreVisible(t *testing.T) {
 	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.discovery = newPlayerDiscoveryUI()
 	m.ui.discovery.service = playerDiscoveryUPnP
-	m.ui.zoom = playerPaneDiscover
+	m.ui.zoomed = true
 	m.addExtension(m.ui.extension())
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	content := ansi.Strip(m.View().Content)
@@ -2187,7 +2187,7 @@ func TestPlayerDiscoveryUPnPDisablesUnsupportedActions(t *testing.T) {
 	}
 	m.ui.pane = playerPaneDiscover
 	m.ui.focus.Set(playerPaneDiscover)
-	m.ui.zoom = playerPaneDiscover
+	m.ui.zoomed = true
 	m.addExtension(m.ui.extension())
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	for _, key := range []tea.KeyPressMsg{
@@ -2239,7 +2239,7 @@ func TestPlayerDiscoveryDoesNotOfferEnqueueWithoutPlayableSelection(t *testing.T
 			}
 			m.ui.pane = playerPaneDiscover
 			m.ui.focus.Set(playerPaneDiscover)
-			m.ui.zoom = playerPaneDiscover
+			m.ui.zoomed = true
 			m.addExtension(m.ui.extension())
 			m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 			view := m.View()
@@ -2539,5 +2539,135 @@ func TestPlayerOpeningChooserCancelsActiveSplitterDrag(t *testing.T) {
 	m.Update(release)
 	if !m.chooserOpen || !reflect.DeepEqual(before, m.ui.arrangement) {
 		t.Fatal("opening chooser committed an in-progress resize")
+	}
+}
+
+func TestPlayerQueueModeKeysIgnoredWhileModeUnknown(t *testing.T) {
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui.queue = newPlayerQueueUI()
+	m.ui.queue.current = playerQueueUIState{Generation: 3, Ready: true, ReadyEpoch: 42}
+	m.ui.pane = ModeQueue
+	m.ui.focus.Set(ModeQueue)
+	m.addExtension(m.ui.extension())
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	for _, key := range []rune{'h', 't'} {
+		_, command := m.Update(tea.KeyPressMsg{Code: key, Text: string(key)})
+		for _, msg := range playerLayoutTestMessages(command) {
+			switch msg.(type) {
+			case playerQueueShuffleMsg, playerQueueRepeatMsg:
+				t.Fatalf("%c sent %#v while mode unknown", key, msg)
+			}
+		}
+	}
+}
+
+func TestPlayerSearchAcceptsPaste(t *testing.T) {
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui.discovery = newPlayerDiscoveryUI()
+	m.addExtension(m.ui.extension())
+	pastes := 0
+	m.addExtension(playerExtension{update: func(_ *playerModel, msg tea.Msg) (tea.Cmd, bool) {
+		if _, ok := msg.(tea.PasteMsg); ok {
+			pastes++
+		}
+		return nil, false
+	}})
+	m.Update(tea.PasteMsg{Content: "ignored"})
+	if m.ui.search.Value() != "" || pastes != 1 {
+		t.Fatalf("inactive search consumed paste: value %q, later extensions saw %d", m.ui.search.Value(), pastes)
+	}
+	m.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
+	m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	m.Update(tea.PasteMsg{Content: "bba"})
+	if got := m.ui.search.Value(); got != "abba" || !m.ui.searchActive {
+		t.Fatalf("pasted search = %q, active %t", got, m.ui.searchActive)
+	}
+	m.ui.help = true
+	m.Update(tea.PasteMsg{Content: "!"})
+	if got := m.ui.search.Value(); got != "abba" {
+		t.Fatalf("paste reached search behind a dialog: %q", got)
+	}
+}
+
+func TestPlayerZoomFollowsFocusedPane(t *testing.T) {
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.addExtension(m.ui.extension())
+	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+	m.Update(tea.KeyPressMsg{Code: 'z'})
+	if view := m.View().Content; !strings.Contains(view, "DISCOVER") || strings.Contains(view, "QUEUE") {
+		t.Fatal("zoom did not show only Discover")
+	}
+	m.Update(tea.KeyPressMsg{Code: 'Q'})
+	if view := m.View().Content; !m.ui.zoomed || m.ui.pane != ModeQueue ||
+		!strings.Contains(view, "QUEUE") || strings.Contains(view, "DISCOVER") {
+		t.Fatalf("zoom did not follow focus to Queue (pane %q)", m.ui.pane)
+	}
+}
+
+func TestPlayerSavedWidthsThatOverflowUseCompactPanes(t *testing.T) {
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui.arrangement.Width[playerPaneSources] = 80
+	m.addExtension(m.ui.extension())
+	for _, width := range []int{120, 155} {
+		m.Update(tea.WindowSizeMsg{Width: width, Height: 40})
+		view := ansi.Strip(m.View().Content)
+		for _, line := range strings.Split(view, "\n") {
+			if ansi.StringWidth(line) > width {
+				t.Fatalf("%d columns: line overflows (%d): %q", width, ansi.StringWidth(line), line)
+			}
+		}
+		if !strings.Contains(view, "SOURCES") || !strings.Contains(view, "DISCOVER") || strings.Contains(view, "QUEUE") {
+			t.Fatalf("%d columns: compact fallback did not show Sources and Discover only", width)
+		}
+	}
+	m.Update(tea.WindowSizeMsg{Width: 156, Height: 40})
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "QUEUE") {
+		t.Fatal("arrangement that fits exactly did not show all panes")
+	}
+}
+
+func TestPlayerQueueBusyOrUncertainKeepsNavigationAndGlobalKeys(t *testing.T) {
+	for i, state := range []playerQueueUIState{
+		{Generation: 3, Ready: true, Busy: true, Loading: true},
+		{Generation: 3, Ready: true, Uncertain: true},
+		{Generation: 3},
+	} {
+		m := newPlayerModel(context.Background(), playerSelection{}, nil)
+		m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
+		m.ui.queue = newPlayerQueueUI()
+		state.Items = []kefw2.ContentItem{{Title: "A"}, {Title: "B"}}
+		m.ui.queue.current = state
+		m.ui.pane = ModeQueue
+		m.ui.focus.Set(ModeQueue)
+		m.addExtension(m.ui.extension())
+		m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+		m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+		if m.ui.queueIndex != 1 {
+			t.Fatalf("case %d: j did not move selection", i)
+		}
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m.Update(tea.KeyPressMsg{Code: 'c', Text: "c"})
+		if m.ui.queueClear != nil {
+			t.Fatalf("case %d: clear opened while queue unavailable", i)
+		}
+		m.Update(tea.KeyPressMsg{Code: 'S', Text: "S", Mod: tea.ModShift})
+		if !m.chooserOpen {
+			t.Fatalf("case %d: global speaker shortcut was swallowed", i)
+		}
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+		_, command := m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
+		quit := false
+		for _, msg := range playerLayoutTestMessages(command) {
+			if _, ok := msg.(tea.QuitMsg); ok {
+				quit = true
+			}
+		}
+		if !quit {
+			t.Fatalf("case %d: q did not quit", i)
+		}
 	}
 }

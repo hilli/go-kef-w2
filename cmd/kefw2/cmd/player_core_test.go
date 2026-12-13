@@ -960,6 +960,7 @@ type playerRefreshHTTPFixture struct {
 	started     chan struct{}
 	canceled    chan struct{}
 	pollStarted chan struct{}
+	events      chan string
 	failSource  atomic.Bool
 }
 
@@ -969,6 +970,7 @@ func newPlayerRefreshHTTPFixture(t *testing.T) (*playerRefreshHTTPFixture, playe
 	f := &playerRefreshHTTPFixture{
 		cliFixture: fixture, blockVolume: make(chan (<-chan struct{}), 1),
 		started: make(chan struct{}, 1), canceled: make(chan struct{}, 1), pollStarted: make(chan struct{}, 1),
+		events: make(chan string, 1),
 	}
 	server := httptest.NewServer(http.HandlerFunc(f.serveRefreshHTTP))
 	t.Cleanup(server.Close)
@@ -985,7 +987,11 @@ func (f *playerRefreshHTTPFixture) serveRefreshHTTP(w http.ResponseWriter, r *ht
 		case f.pollStarted <- struct{}{}:
 		default:
 		}
-		<-r.Context().Done()
+		select {
+		case events := <-f.events:
+			_, _ = io.WriteString(w, events)
+		case <-r.Context().Done():
+		}
 		return
 	}
 	path := r.URL.Query().Get("path")
@@ -1223,6 +1229,75 @@ func TestPlayerRealSessionsSwitchWithoutActions(t *testing.T) {
 		fixture.mu.Unlock()
 		if posts != 0 {
 			t.Fatalf("selecting a speaker sent %d playback or settings actions", posts)
+		}
+	}
+}
+
+type playerExtensionTickMsg struct{ id int }
+
+func playerTestCollectMsgs(command tea.Cmd) []tea.Msg {
+	if command == nil {
+		return nil
+	}
+	msg := command()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		var msgs []tea.Msg
+		for _, inner := range batch {
+			msgs = append(msgs, playerTestCollectMsgs(inner)...)
+		}
+		return msgs
+	}
+	return []tea.Msg{msg}
+}
+
+func TestPlayerExtensionsKeepCommandsFromNonConsumingExtensions(t *testing.T) {
+	factory := &fakePlayerFactory{autoFinish: true}
+	model := testPlayerModel(t, factory)
+	defer func() {
+		if err := model.shutdown(); err != nil {
+			t.Error(err)
+		}
+	}()
+	consume := false
+	model.addExtension(playerExtension{update: func(*playerModel, tea.Msg) (tea.Cmd, bool) {
+		return func() tea.Msg { return playerExtensionTickMsg{id: 1} }, false
+	}})
+	model.addExtension(playerExtension{update: func(*playerModel, tea.Msg) (tea.Cmd, bool) {
+		return func() tea.Msg { return playerExtensionTickMsg{id: 2} }, consume
+	}})
+	for _, test := range []struct {
+		name    string
+		consume bool
+		msg     tea.Msg
+	}{
+		{"consumed message", true, playerExtensionTickMsg{}},
+		{"unconsumed message", false, playerExtensionTickMsg{}},
+		{"consumed key", true, playerKey("x", 'x')},
+		{"unconsumed key", false, playerKey("x", 'x')},
+	} {
+		consume = test.consume
+		_, command := model.Update(test.msg)
+		got := playerTestCollectMsgs(command)
+		if !reflect.DeepEqual(got, []tea.Msg{playerExtensionTickMsg{id: 1}, playerExtensionTickMsg{id: 2}}) {
+			t.Fatalf("%s: commands = %#v", test.name, got)
+		}
+	}
+}
+
+func TestPlayerSessionForwardsQueueEvents(t *testing.T) {
+	fixture, target := newPlayerRefreshHTTPFixture(t)
+	model := newPlayerModel(context.Background(), playerSelection{selected: &target}, newPlayerSession)
+	model.Init()
+	defer func() {
+		if err := model.shutdown(); err != nil {
+			t.Error(err)
+		}
+	}()
+	waitPlayerInitialSnapshots(t, model)
+	fixture.events <- `[{"path":"playlists:pq/getitems","rowsVersion":7}]`
+	for {
+		if _, ok := receivePlayerMsg(t, model.session).(playerQueueEventMsg); ok {
+			return
 		}
 	}
 }
