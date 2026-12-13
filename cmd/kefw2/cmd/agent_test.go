@@ -118,6 +118,8 @@ type cliFixture struct {
 	postFail    bool
 	requireWiFi bool
 	posts       []kefw2.KEFPostRequest
+	// onRequest, if set, runs with the lock held before each request is served.
+	onRequest func(f *cliFixture, r *http.Request)
 }
 
 func newCLIFixture(t *testing.T) (*cliFixture, kefw2.KEFSpeaker) {
@@ -154,6 +156,9 @@ func newCLIFixture(t *testing.T) (*cliFixture, kefw2.KEFSpeaker) {
 func (f *cliFixture) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.onRequest != nil {
+		f.onRequest(f, r)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	path := r.URL.Query().Get("path")
 	if r.Method == http.MethodPost {

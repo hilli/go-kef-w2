@@ -395,7 +395,9 @@ The following operational commands also accept `--json`:
   are not on the speaker. Writing to the current input changes the live EQ
   (`live:true`); other inputs change only when selected. Restore writes each
   input independently and can partially apply if a write fails; inspect
-  `inputs` afterwards rather than retrying blindly.
+  `inputs` afterwards rather than retrying blindly. Reads are retried and
+  writes refused if the speaker's input changes meanwhile; the error names any
+  inputs already restored.
   `get` and `set` read and change single settings of the live EQ, keeping the
   rest of the profile (including edits made in KEF Connect). Run `get` for the
   setting names, ranges and options; `set` validates every value before writing

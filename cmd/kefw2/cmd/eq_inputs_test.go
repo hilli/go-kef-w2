@@ -5,10 +5,13 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/hilli/go-kef-w2/kefw2"
 )
 
 func inputEQProfileJSON(name, id string, treble float64) string {
@@ -180,4 +183,90 @@ func newInputEQRowsJSON(rows map[string]string) string {
 		}
 	}
 	return fmt.Sprintf(`{"rowsCount":%d,"rows":[%s]}`, len(items), strings.Join(items, ","))
+}
+
+const physicalSourcePath = "settings:/kef/play/physicalSource"
+
+func setFixtureSource(f *cliFixture, source string) {
+	f.data[physicalSourcePath] = `[{"type":"kefPhysicalSource","kefPhysicalSource":"` + source + `"}]`
+}
+
+func TestEQProfileBackupRereadsWhenInputChanges(t *testing.T) {
+	f, home, config := newInputEQFixture(t, defaultInputEQRows())
+	// Switch from wifi to tv right after the first live-profile read.
+	switched := false
+	f.onRequest = func(f *cliFixture, r *http.Request) {
+		if !switched && r.URL.Query().Get("path") == "kef:eqProfile/v2" {
+			switched = true
+			setFixtureSource(f, "tv")
+		}
+	}
+	backup := filepath.Join(home, "eq-backup.json")
+	stdout, stderr, err := runCLI(t, home, config, "config", "eq_profile", "backup", backup, "--json")
+	settingsData(t, stdout, stderr, err, false)
+	saved, err := readEQInputsBackup(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.ActiveSource != "tv" {
+		t.Errorf("active source = %q, want tv", saved.ActiveSource)
+	}
+	for _, input := range saved.Inputs {
+		var profile kefw2.EQProfileV2
+		_ = json.Unmarshal(input.Profile, &profile)
+		// The live profile (treble 2) belongs to tv now; wifi keeps its stored row.
+		want := map[string]float32{"tv": 2, "wifi": 1, "usb": 0}[input.Source]
+		if profile.TrebleAmount != want {
+			t.Errorf("%s treble = %v, want %v", input.Source, profile.TrebleAmount, want)
+		}
+	}
+
+	f.mu.Lock()
+	f.onRequest = func(f *cliFixture, r *http.Request) {
+		if r.URL.Query().Get("path") == "kef:eqProfile/v2" {
+			if strings.Contains(f.data[physicalSourcePath], `"tv"`) {
+				setFixtureSource(f, "wifi")
+			} else {
+				setFixtureSource(f, "tv")
+			}
+		}
+	}
+	f.mu.Unlock()
+	_, stderr, err = runCLI(t, home, config, "config", "eq_profile", "backup", backup, "--force", "--json")
+	if err == nil || !strings.Contains(stderr, "input changed") {
+		t.Errorf("backup with a constantly changing input: err = %v, stderr = %q", err, stderr)
+	}
+}
+
+func TestEQProfileRestoreStopsWhenInputChanges(t *testing.T) {
+	f, home, config := newInputEQFixture(t, defaultInputEQRows())
+	backup := filepath.Join(home, "eq-backup.json")
+	stdout, stderr, err := runCLI(t, home, config, "config", "eq_profile", "backup", backup, "--json")
+	settingsData(t, stdout, stderr, err, false)
+
+	rows := defaultInputEQRows()
+	rows["usb"] = inputEQProfileJSON("", "", 1)
+	f.mu.Lock()
+	f.rows["settings:/kef/dedicatedEqProfiles"] = newInputEQRowsJSON(rows)
+	f.data["kef:eqProfile/v2"] = `[{"type":"kefEqProfileV2","kefEqProfileV2":` + inputEQProfileJSON("Music", "m-id", 3) + `}]`
+	// Source reads: start and end of the planning read, then one check before
+	// each write (usb, then wifi). Switch to tv before the wifi check.
+	sourceReads := 0
+	f.onRequest = func(f *cliFixture, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Query().Get("path") == physicalSourcePath {
+			if sourceReads++; sourceReads == 4 {
+				setFixtureSource(f, "tv")
+			}
+		}
+	}
+	f.mu.Unlock()
+
+	_, stderr, err = runCLI(t, home, config, "config", "eq_profile", "restore", backup, "--json")
+	if err == nil || !strings.Contains(stderr, "already restored: usb") || !strings.Contains(stderr, "from wifi to tv") {
+		t.Fatalf("err = %v, stderr = %q", err, stderr)
+	}
+	posts := f.postRequests()
+	if len(posts) != 1 || posts[0].Path != "settings:/kef/dedicatedEqProfiles/usb" {
+		t.Errorf("writes = %+v, want only the usb row before the input changed", posts)
+	}
 }

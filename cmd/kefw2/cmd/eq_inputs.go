@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,7 +20,15 @@ import (
 	"github.com/hilli/go-kef-w2/kefw2"
 )
 
-const eqInputsBackupKind = "eq_inputs_backup"
+const (
+	eqInputsBackupKind = "eq_inputs_backup"
+	// eqInputReadAttempts bounds how often a read is retried when the input
+	// changes while the profiles are being read.
+	eqInputReadAttempts = 3
+	eqRestoreStatusDone = "restored"
+)
+
+var errEQInputChanged = errors.New("the speaker's input changed")
 
 // inputEQProfile is the EQ profile an input uses. The speaker stores one
 // profile per input and loads it when that input is selected. For the active
@@ -61,8 +70,27 @@ type eqInputRestoreResult struct {
 	Live        bool   `json:"live"`
 }
 
-// readInputEQProfiles returns the current input and the EQ profile of every input.
+// readInputEQProfiles returns the current input and the EQ profile of every
+// input. The input is checked again after reading, so the live profile is
+// never attributed to an input that was switched away from meanwhile.
 func readInputEQProfiles(ctx context.Context) (kefw2.Source, []inputEQProfile, error) {
+	for range eqInputReadAttempts {
+		active, profiles, err := readInputEQProfilesOnce(ctx)
+		if err != nil {
+			return "", nil, err
+		}
+		after, err := currentSpeaker.Source(ctx)
+		if err != nil {
+			return "", nil, fmt.Errorf("getting current source: %w", err)
+		}
+		if after == active {
+			return active, profiles, nil
+		}
+	}
+	return "", nil, fmt.Errorf("%w while reading EQ profiles; try again", errEQInputChanged)
+}
+
+func readInputEQProfilesOnce(ctx context.Context) (kefw2.Source, []inputEQProfile, error) {
 	active, err := currentSpeaker.Source(ctx)
 	if err != nil {
 		return "", nil, fmt.Errorf("getting current source: %w", err)
@@ -142,8 +170,16 @@ func selectNamedEQProfile(profiles []inputEQProfile, query string) (inputEQProfi
 
 // writeInputEQProfile applies a profile to an input. The active input's live
 // profile is written directly, because the speaker replaces that input's
-// stored copy with the live profile when switching away.
+// stored copy with the live profile when switching away. The write is refused
+// if the input is no longer the one the caller planned for.
 func writeInputEQProfile(ctx context.Context, active kefw2.Source, target kefw2.Source, raw json.RawMessage) (bool, error) {
+	current, err := currentSpeaker.Source(ctx)
+	if err != nil {
+		return false, fmt.Errorf("getting current source: %w", err)
+	}
+	if current != active {
+		return false, fmt.Errorf("%w from %s to %s; nothing was written for %s", errEQInputChanged, active, current, target)
+	}
 	if target == active {
 		return true, currentSpeaker.SetEQProfileV2Raw(ctx, raw)
 	}
@@ -251,9 +287,19 @@ func restoreInputEQProfiles(cmd *cobra.Command, path string, sources []string, d
 			result.Status = "would_restore"
 		default:
 			if _, err := writeInputEQProfile(cmd.Context(), active, kefw2.Source(input.Source), input.Profile); err != nil {
+				var restored []string
+				for _, done := range results {
+					if done.Status == eqRestoreStatusDone {
+						restored = append(restored, done.Source)
+					}
+				}
+				if len(restored) > 0 {
+					return results, fmt.Errorf("restoring %s EQ profile (already restored: %s): %w",
+						input.Source, strings.Join(restored, ", "), err)
+				}
 				return results, fmt.Errorf("restoring %s EQ profile: %w", input.Source, err)
 			}
-			result.Status = "restored"
+			result.Status = eqRestoreStatusDone
 		}
 		results = append(results, result)
 	}
@@ -354,7 +400,7 @@ var eqProfileRestoreCmd = &cobra.Command{
 			return err
 		}
 		if jsonOutput(cmd) {
-			accepted := slices.ContainsFunc(results, func(r eqInputRestoreResult) bool { return r.Status == "restored" })
+			accepted := slices.ContainsFunc(results, func(r eqInputRestoreResult) bool { return r.Status == eqRestoreStatusDone })
 			return writeSpeakerJSON(cmd, struct {
 				actionResult
 				DryRun bool                   `json:"dry_run"`
@@ -371,6 +417,15 @@ var eqProfileRestoreCmd = &cobra.Command{
 	},
 }
 
+// eqSourceCompletion lists the inputs that have their own EQ profile. Unlike
+// SourceCompletion it omits "aux" (stored as analog) and "standby".
+func eqSourceCompletion(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	sources, directive := SourceCompletion(cmd, args, toComplete)
+	return slices.DeleteFunc(sources, func(source string) bool {
+		return source == sourceAliasAux || source == string(kefw2.SourceStandby)
+	}), directive
+}
+
 func fileArgCompletion(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
 	if len(args) == 0 {
 		return nil, cobra.ShellCompDirectiveDefault
@@ -382,7 +437,7 @@ func init() {
 	eqProfileBackupCmd.Flags().Bool("force", false, "Replace an existing backup file")
 	eqProfileRestoreCmd.Flags().StringSlice("source", nil, "Restore only these inputs (repeatable)")
 	eqProfileRestoreCmd.Flags().Bool("dry-run", false, "Show what would be restored without changing the speaker")
-	_ = eqProfileRestoreCmd.RegisterFlagCompletionFunc("source", SourceCompletion)
+	_ = eqProfileRestoreCmd.RegisterFlagCompletionFunc("source", eqSourceCompletion)
 	for _, cmd := range []*cobra.Command{eqProfileInputsCmd, eqProfileBackupCmd, eqProfileRestoreCmd} {
 		addJSONFlag(cmd)
 		eqProfileCmd.AddCommand(cmd)

@@ -639,7 +639,7 @@ func init() {
 	eqProfileShowCmd.Flags().String("source", "", "Show the EQ profile stored for this input")
 	eqProfileLoadCmd.Flags().String("source", "", "Store the profile for this input instead of the current one")
 	for _, cmd := range []*cobra.Command{eqProfileSaveCmd, eqProfileShowCmd, eqProfileLoadCmd} {
-		_ = cmd.RegisterFlagCompletionFunc("source", SourceCompletion)
+		_ = cmd.RegisterFlagCompletionFunc("source", eqSourceCompletion)
 	}
 	eqProfileImportCmd.Flags().Bool("force", false, "Replace an existing local profile")
 	eqProfileExportCmd.Flags().Bool("force", false, "Replace an existing export file")
