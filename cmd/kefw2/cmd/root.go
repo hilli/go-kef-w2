@@ -326,7 +326,8 @@ func configCommandRequiresSpeaker(cmd *cobra.Command, args []string) bool {
 	switch cmd {
 	case eqProfileCmd, maxVolumeCmd, upnpServerListCmd:
 		return true
-	case eqProfileSaveCmd, eqProfileLoadCmd, eqProfileInputsCmd, eqProfileBackupCmd, eqProfileRestoreCmd:
+	case eqProfileSaveCmd, eqProfileLoadCmd, eqProfileInputsCmd, eqProfileBackupCmd, eqProfileRestoreCmd,
+		eqProfileGetCmd, eqProfileSetCmd:
 		return true
 	case eqProfileShowCmd:
 		return len(args) == 0

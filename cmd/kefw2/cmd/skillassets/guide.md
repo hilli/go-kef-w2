@@ -61,6 +61,9 @@ kefw2 --speaker NAME_OR_IP config eq_profile save "TV" --source tv --json
 kefw2 --speaker NAME_OR_IP config eq_profile load "Cinema" --source tv --json
 kefw2 --speaker NAME_OR_IP config eq_profile backup EQ_BACKUP.json --json
 kefw2 --speaker NAME_OR_IP config eq_profile restore EQ_BACKUP.json --dry-run --json
+kefw2 --speaker NAME_OR_IP config eq_profile get --json
+kefw2 --speaker NAME_OR_IP config eq_profile get trebleAmount --json
+kefw2 --speaker NAME_OR_IP config eq_profile set trebleAmount=1.5 subwooferOut=false --json
 ```
 
 Volume accepts an integer from 0 through 100. Omit the argument to read volume,
@@ -127,6 +130,12 @@ types, not literal JSON):
   `{action:"restore_eq_inputs",accepted,dry_run,items:[{source,profile_name,status,live}]}`,
   where `status` is `restored`, `unchanged`, `unavailable`, or `would_restore`
   and `accepted` reports whether anything was written.
+- EQ `get [SETTING]`: `{items:[{name,title?,description?,unit?,type,value,default?,modifiable,range?:{min,max,step?},options?}]}`.
+  `value` is a number, boolean or string matching `type` (`double_`, `i32_`,
+  `bool_`, `string_`). `set NAME=VALUE...`:
+  `{action:"set_eq_settings",accepted,items:[{name,previous,requested,value}]}`,
+  where `value` is read back after writing and `items` lists only settings
+  that changed; `accepted:false` means every value already matched.
 
 `accepted:true` reports HTTP acceptance, not a completed physical transition;
 `accepted:false` reports a no-op. Report what was accepted and what a bounded
@@ -387,6 +396,12 @@ The following operational commands also accept `--json`:
   (`live:true`); other inputs change only when selected. Restore writes each
   input independently and can partially apply if a write fails; inspect
   `inputs` afterwards rather than retrying blindly.
+  `get` and `set` read and change single settings of the live EQ, keeping the
+  rest of the profile (including edits made in KEF Connect). Run `get` for the
+  setting names, ranges and options; `set` validates every value before writing
+  and writes settings in name order, so a failed write can leave earlier ones
+  applied. Setting `profileId` or `profileName` only relabels the live EQ; it
+  does not load another KEF Connect profile.
   `config maxvolume [VALUE]`: read or set the 0..100 maximum-volume limit.
 - `config speaker add IP`, `remove SELECTOR`, `default [SELECTOR]`: explicit
   local configuration changes; add connects to the selected address.

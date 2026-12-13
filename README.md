@@ -190,6 +190,21 @@ kefw2 --speaker "Office" config eq_profile restore office-eq.json --source tv
 stored profile for other inputs, which applies when that input is selected.
 `restore` skips inputs whose profile already matches the backup.
 
+Read or change individual settings of the live EQ without resending the whole
+profile, so changes made in KEF Connect are kept. `get` lists every setting
+with the range or options the speaker accepts; `set` checks all values before
+writing and only writes settings that change.
+
+```shell
+kefw2 --speaker "Office" config eq_profile get
+kefw2 --speaker "Office" config eq_profile get trebleAmount
+kefw2 --speaker "Office" config eq_profile set trebleAmount=1.5
+kefw2 --speaker "Office" config eq_profile set subwooferOut=false subwooferCount=0
+```
+
+Setting `profileId` or `profileName` only renames the live EQ; it does not load
+another KEF Connect profile.
+
 Set the max volume limit
 
 ```shell

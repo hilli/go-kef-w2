@@ -29,9 +29,9 @@ func (s *KEFSpeaker) GetDedicatedEQProfilesRaw(ctx context.Context) ([]Dedicated
 	for {
 		from := len(profiles)
 		data, err := s.getRows(ctx, pathDedicatedEQProfiles, map[string]string{
-			"roles": "@all",
-			"from":  strconv.Itoa(from),
-			"to":    strconv.Itoa(from + dedicatedEQRowsPageSize - 1),
+			fieldRoles: roleAll,
+			fieldFrom:  strconv.Itoa(from),
+			fieldTo:    strconv.Itoa(from + dedicatedEQRowsPageSize - 1),
 		})
 		if err != nil {
 			return nil, err
