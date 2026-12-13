@@ -231,6 +231,7 @@ type playerUPnPIndexResult struct {
 type playerUPnPStatus struct {
 	summary *playerUPnPIndexSummary
 	err     error
+	applied uint64 // build job whose summary was shown when the read started
 }
 
 func (ui *playerDiscoveryUI) updateUPnP(msg tea.Msg) (tea.Cmd, bool) {

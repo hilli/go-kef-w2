@@ -406,3 +406,25 @@ func TestPlayerUPnPStalledCanceledSaveDoesNotOverwriteNewerIndex(t *testing.T) {
 		t.Fatalf("newer index is not searchable: %+v", p.upnp)
 	}
 }
+
+func TestPlayerUPnPStaleRootReadKeepsNewerIndexSummary(t *testing.T) {
+	cfg := playerUPnPConfig{server: "Plex", path: "upnp:/plex?itemType=server"}
+	lib := &playerUPnPTestLibrary{cfg: cfg}
+	model, ui := playerUPnPTestModel(t, lib, nil)
+	p := ui.presentation()
+	reads := playerUPnPTestCommands(t, playerDiscoveryUITestSend(model,
+		playerDiscoveryServiceMsg{generation: p.generation, service: playerDiscoveryUPnP, browseRoot: true}))
+	if len(reads) == 0 {
+		t.Fatal("reopening UPnP did not start a root read")
+	}
+	staleRead := playerUPnPTestAwait(t, reads[0])
+	lib.setBuild(func(_ context.Context, cfg playerUPnPConfig, _ kefw2.IndexProgress) (*kefw2.TrackIndex, error) {
+		return playerUPnPTestIndex(cfg, "Track"), nil
+	})
+	build := playerUPnPTestCommands(t, playerDiscoveryUITestSend(model, playerUPnPIndexMsg{generation: p.generation}))
+	model.Update(playerUPnPTestAwait(t, build[0]))
+	model.Update(staleRead)
+	if p = ui.presentation(); p.upnp.summary == nil || !p.searchable() {
+		t.Fatalf("stale root read replaced the new index summary: %+v", p.upnp)
+	}
+}

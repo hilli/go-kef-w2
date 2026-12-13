@@ -699,7 +699,7 @@ func (ui *playerDiscoveryUI) load(input playerDiscoveryUIReadRequest) tea.Cmd {
 	request := playerDiscoveryRequestID{generation: ui.generation, sequence: ui.sequence}
 	ui.state = playerDiscoveryBegin(ui.state, request)
 	ui.readRequest = request
-	target, factory, library := ui.target, ui.factory, ui.library
+	target, factory, library, applied := ui.target, ui.factory, ui.library, ui.upnp.applied
 	upnpRoot := input.service == playerDiscoveryUPnP && input.kind == playerDiscoveryBrowsePage && input.item == nil
 	if upnpRoot {
 		ui.upnp.config = library.config()
@@ -722,7 +722,7 @@ func (ui *playerDiscoveryUI) load(input playerDiscoveryUIReadRequest) tea.Cmd {
 		result := playerDiscoveryUIReadResult{request: request, page: page, err: err}
 		if upnpRoot {
 			index, err := library.load()
-			result.upnp = &playerUPnPStatus{summary: playerUPnPSummarize(index), err: err}
+			result.upnp = &playerUPnPStatus{summary: playerUPnPSummarize(index), err: err, applied: applied}
 		}
 		return result
 	})
@@ -757,7 +757,8 @@ func (ui *playerDiscoveryUI) readResult(m *playerModel, result playerDiscoveryUI
 	}
 	ui.readCancel = nil
 	ui.readRequest = playerDiscoveryRequestID{}
-	if result.upnp != nil {
+	// An index build that finished during the read is newer than what it loaded.
+	if result.upnp != nil && result.upnp.applied == ui.upnp.applied {
 		ui.upnp.summary, ui.upnp.loadErr, ui.upnp.checked = result.upnp.summary, result.upnp.err, true
 	}
 	ui.state = playerDiscoveryFinish(ui.state, ui.state.request, result.page, result.err)
