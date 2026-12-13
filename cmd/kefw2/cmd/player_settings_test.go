@@ -173,3 +173,25 @@ func TestPlayerSettingsUPnPUsesExistingConfigurationAndIndexMessages(t *testing.
 		t.Fatal("Esc did not close main settings")
 	}
 }
+
+func TestPlayerLibrarySettingsRendersBeforeServiceSwitch(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		m := playerDialogTestModel(t)
+		d := newPlayerDiscoveryUI()
+		m.ui.discovery = d
+		d.service = playerDiscoveryRadio
+		d.upnp = playerUPnPSetup{checked: true, config: playerUPnPConfig{server: "Plex", path: "upnp:/plex"}}
+		if failed {
+			d.upnp.err = errors.New("index failed")
+		} else {
+			d.upnp.indexing = true
+			d.upnp.progress = &playerUPnPProgress{}
+		}
+		m.ui.openSettings()
+		m.ui.settingsLibrary = true
+		m.Update(tea.WindowSizeMsg{Width: 60, Height: 18})
+		if content := ansi.Strip(m.View().Content); !strings.Contains(content, "UPnP LIBRARY") {
+			t.Fatalf("failed=%t: library settings did not render: %s", failed, content)
+		}
+	}
+}

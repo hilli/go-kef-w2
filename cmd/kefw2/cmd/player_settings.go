@@ -200,14 +200,16 @@ func (ui *playerLayoutUI) librarySettingsView(m *playerModel) bloom.Child {
 	children := []bloom.Child{
 		bloom.Fixed(1, bloom.Text("SETTINGS / UPnP LIBRARY").Style(playerTitleStyle(true))),
 	}
+	// The card is empty for one frame after opening from another service,
+	// before the queued switch to UPnP has been applied.
 	card := ui.upnpSetupCard(p, "settings-upnp-status")
-	if p.upnp.phase == playerUPnPIndexing {
+	if len(card) == 2 && p.upnp.phase == playerUPnPIndexing {
 		card[0] = bloom.Fixed(1, bloom.Text("INDEXING "+watchText(p.upnp.config.server)).
 			Style(playerButtonStyle(false, true)).Truncate())
 		card[1] = bloom.Fixed(1, playerHintStyleText(fmt.Sprintf("%s tracks · %s folders · %s elapsed",
 			playerCount(p.upnp.tracks), playerCount(p.upnp.containers), playerClock(p.upnp.elapsed))))
 	}
-	if p.upnp.phase == playerUPnPFailed {
+	if len(card) == 2 && p.upnp.phase == playerUPnPFailed {
 		card[0] = bloom.Fixed(1, bloom.Text("INDEX FAILED").Style(playerHintStyle.Foreground(playerWarningColor).Bold(true)))
 	}
 	children = append(children, card...)
