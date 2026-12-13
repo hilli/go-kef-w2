@@ -7,8 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-13
+
 ### Added
 
+- Interactive terminal player, `kefw2 player`, for one speaker with keyboard and mouse. Browse and play radio, podcasts and UPnP/DLNA; manage the queue; control playback, seeking, volume, mute and the input; switch between configured speakers; and edit the EQ. Now Playing shows cover art (Kitty/iTerm2 graphics, or ASCII) and has a full-screen view. Settings and a fuzzy-searchable command palette (`Ctrl+P`) reach every action. Launching the player does not change the speaker's input or playback, and the pane layout is saved in `player-layout.yaml`.
+- The player backs up the queue before radio playback replaces it, so it can be restored afterwards.
+- Saved queues (`queue save`/`queue load`) keep podcast service metadata, playback context and every stream resource, so saved podcast queues play after loading.
+- Library: `WithContext` option for cancellable `AirableClient` requests, and paged `SearchPodcastsPage`, `GetPodcastFavoritesPage` and `GetRadioFavoritesPage` helpers.
 - Event-driven `status watch` with live artwork, keyboard controls, and `--ascii` and `--minimal` display options. `--json` streams complete status snapshots as JSON Lines; watch falls back to polling while reconnecting.
 - Local EQ profile library with `show`, `save`, `list`, `load`, `delete`, `import`, and `export`, including profile-name completion and JSON output. Snapshots preserve unknown speaker fields and can be loaded onto the currently selected source.
 - Restore a complete EQ profile JSON file with `config eq_profile PROFILE.json`; imports accept both these files and versioned library exports.
@@ -20,13 +26,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Require Go 1.26 and upgrade the interactive UI to Charm v2.
+- Require Go 1.27 and upgrade the interactive UI to Charm v2.
+- `GetPlayQueue` always returns a complete, uncached queue, reading every page, and rejects responses without `rowsCount` instead of treating them as empty.
 - Include the speaker-provided `image_url` in JSON status track metadata.
 - Change `EQProfileV2.HighPassModeFreq` from `int` to `float64` to preserve fractional frequencies; library callers using an integer may need an explicit conversion.
 
 ### Fixed
 
 - Preserve supplied changelog release notes, reject missing or empty entries, and verify the published release description.
+- Update `golang.org/x/image` for a TIFF decoder vulnerability.
 
 ## [0.5.0] - 2026-11-17
 
@@ -543,7 +551,8 @@ Implemented by: `Source`, `SpeakerStatus`, `CableMode`
 
 7. **Update player ID field access**: If you access `playId.SystemMemberId`, change it to `playId.SystemMemberID`.
 
-[Unreleased]: https://github.com/hilli/go-kef-w2/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/hilli/go-kef-w2/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/hilli/go-kef-w2/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/hilli/go-kef-w2/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/hilli/go-kef-w2/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/hilli/go-kef-w2/compare/v0.4.0...v0.4.1
