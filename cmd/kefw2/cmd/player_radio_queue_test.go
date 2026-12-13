@@ -276,3 +276,30 @@ func TestPlayerStopShortcutAndButtonDoNotDependOnPauseSupport(t *testing.T) {
 		}
 	}
 }
+
+func TestPlayerRadioQueueRestoresPodcastServiceMetadata(t *testing.T) {
+	ctx := context.Background()
+	store := playerRadioQueue{dir: t.TempDir()}
+	episode := kefw2.ContentItem{
+		Title: "Episode", Type: kefw2.ContentTypeAudio, Path: "airable:/podcast/episode",
+		Context: &kefw2.Context{Path: "airable:/podcast", Title: "Show", Type: "container"},
+		MediaData: &kefw2.MediaData{
+			MetaData: kefw2.MediaMetaData{
+				Album: "Show", ServiceID: "airablePodcasts", PrePlayPath: "airable:/preplay",
+				ContentPlayContextPath: "airable:/context", MaximumRetryCount: 3,
+			},
+			Resources: []kefw2.MediaResource{{URI: "https://cdn.example/episode.mp3", MimeType: "audio/mpeg"}},
+		},
+	}
+	queue := &playerRadioTestQueue{rows: []kefw2.ContentItem{episode}}
+	if err := store.save(ctx, queue, "speaker"); err != nil {
+		t.Fatal(err)
+	}
+	queue.rows = nil
+	if err := store.restore(ctx, queue, "speaker"); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(queue.rows, []kefw2.ContentItem{episode}) {
+		t.Fatalf("restored podcast lost metadata:\ngot  %+v\nwant %+v", queue.rows[0], episode)
+	}
+}

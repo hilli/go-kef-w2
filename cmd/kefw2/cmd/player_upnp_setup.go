@@ -99,10 +99,34 @@ func (p *playerUPnPProgress) snapshot() (int, int, string) {
 	return p.containers, p.tracks, p.current
 }
 
+// playerUPnPSaveOrder keeps a superseded build that finishes late from
+// overwriting a newer build's index file.
+type playerUPnPSaveOrder struct {
+	mu   sync.Mutex
+	last uint64
+}
+
+var errPlayerUPnPSuperseded = errors.New("a newer index build already saved")
+
+func (o *playerUPnPSaveOrder) save(job uint64, save func() error) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if job < o.last {
+		return errPlayerUPnPSuperseded
+	}
+	if err := save(); err != nil {
+		return err
+	}
+	o.last = job
+	return nil
+}
+
 type playerUPnPSetup struct {
 	config   playerUPnPConfig
 	checked  bool
 	summary  *playerUPnPIndexSummary
+	applied  uint64 // job whose summary is shown
+	saves    *playerUPnPSaveOrder
 	loadErr  error
 	job      uint64
 	indexing bool
@@ -282,7 +306,10 @@ func (ui *playerDiscoveryUI) startUPnPIndex() tea.Cmd {
 		return nil
 	}
 	ui.upnp.job++
-	job, generation, target, library := ui.upnp.job, ui.generation, ui.target, ui.library
+	if ui.upnp.saves == nil {
+		ui.upnp.saves = &playerUPnPSaveOrder{}
+	}
+	job, generation, target, library, saves := ui.upnp.job, ui.generation, ui.target, ui.library, ui.upnp.saves
 	progress := &playerUPnPProgress{}
 	command, cancel, err := ui.startWorker(ui.session, true, func(ctx context.Context) tea.Msg {
 		result := playerUPnPIndexResult{generation: generation, job: job}
@@ -291,7 +318,7 @@ func (ui *playerDiscoveryUI) startUPnPIndex() tea.Cmd {
 			err = ctx.Err()
 		}
 		if err == nil {
-			err = library.save(index)
+			err = saves.save(job, func() error { return library.save(index) })
 		}
 		if err != nil {
 			result.err = err
@@ -335,9 +362,11 @@ func (ui *playerDiscoveryUI) cancelUPnPIndex() {
 
 func (ui *playerDiscoveryUI) finishUPnPIndex(msg playerUPnPIndexResult) {
 	if !ui.upnp.indexing || msg.job != ui.upnp.job {
-		// A cancel can race a build that already saved; keep the summary truthful.
-		if msg.err == nil && msg.summary != nil {
+		// A cancel can race a build that already saved; keep the summary
+		// truthful, but never let it replace a newer build's summary.
+		if msg.err == nil && msg.summary != nil && msg.job >= ui.upnp.applied {
 			ui.upnp.summary, ui.upnp.loadErr, ui.upnp.checked = msg.summary, nil, true
+			ui.upnp.applied = msg.job
 		}
 		return
 	}
@@ -348,6 +377,7 @@ func (ui *playerDiscoveryUI) finishUPnPIndex(msg playerUPnPIndexResult) {
 		return
 	}
 	ui.upnp.summary, ui.upnp.loadErr, ui.upnp.checked = msg.summary, nil, true
+	ui.upnp.applied = msg.job
 }
 
 func (ui *playerDiscoveryUI) resetUPnP() {
@@ -355,7 +385,7 @@ func (ui *playerDiscoveryUI) resetUPnP() {
 		ui.upnp.cancel()
 	}
 	ui.upnp = playerUPnPSetup{config: ui.upnp.config, summary: ui.upnp.summary, checked: ui.upnp.checked,
-		loadErr: ui.upnp.loadErr, job: ui.upnp.job + 1}
+		loadErr: ui.upnp.loadErr, job: ui.upnp.job + 1, applied: ui.upnp.applied, saves: ui.upnp.saves}
 }
 
 func playerDiscoveryUPnPSearch(

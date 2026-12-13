@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +30,8 @@ type playerUPnPTestLibrary struct {
 	saves  int
 	builds []playerUPnPConfig
 	build  func(context.Context, playerUPnPConfig, kefw2.IndexProgress) (*kefw2.TrackIndex, error)
+	// beforeSave runs outside the lock so tests can stall a build mid-save.
+	beforeSave func(*kefw2.TrackIndex)
 }
 
 func (l *playerUPnPTestLibrary) library() playerUPnPLibrary {
@@ -62,6 +65,12 @@ func (l *playerUPnPTestLibrary) library() playerUPnPLibrary {
 			return build(ctx, cfg, progress)
 		},
 		save: func(index *kefw2.TrackIndex) error {
+			l.mu.Lock()
+			hook := l.beforeSave
+			l.mu.Unlock()
+			if hook != nil {
+				hook(index)
+			}
 			l.mu.Lock()
 			defer l.mu.Unlock()
 			l.index = index
@@ -318,5 +327,82 @@ func TestPlayerUPnPIndexForAnotherServerIsNotSearchable(t *testing.T) {
 	setup := playerUPnPSetup{config: cfg, checked: true, summary: playerUPnPSummarize(playerUPnPTestIndex(other, "A"))}
 	if p := setup.presentation(); p.phase != playerUPnPOtherServer || p.searchable {
 		t.Fatalf("index for another server: phase %v searchable %v", p.phase, p.searchable)
+	}
+}
+
+func TestPlayerUPnPCanceledBuildDoesNotReplaceNewerIndex(t *testing.T) {
+	plex := playerUPnPConfig{server: "Plex", path: "upnp:/plex?itemType=server"}
+	minim := playerUPnPConfig{server: "Minim", path: "upnp:/minim?itemType=server"}
+	lib := &playerUPnPTestLibrary{cfg: plex}
+	model, ui := playerUPnPTestModel(t, lib, nil)
+	p := ui.presentation()
+	lib.setBuild(func(_ context.Context, cfg playerUPnPConfig, _ kefw2.IndexProgress) (*kefw2.TrackIndex, error) {
+		return playerUPnPTestIndex(cfg, "Track"), nil
+	})
+	first := playerUPnPTestCommands(t, playerDiscoveryUITestSend(model, playerUPnPIndexMsg{generation: p.generation}))
+	late := playerUPnPTestAwait(t, first[0])
+	playerDiscoveryUITestSend(model, playerUPnPCancelIndexMsg{generation: p.generation})
+	if err := lib.library().setServer(minim.server, minim.path); err != nil {
+		t.Fatal(err)
+	}
+	second := playerUPnPTestCommands(t, playerDiscoveryUITestSend(model, playerUPnPIndexMsg{generation: p.generation}))
+	model.Update(playerUPnPTestAwait(t, second[0]))
+	model.Update(late)
+	if p = ui.presentation(); p.upnp.summary == nil || p.upnp.summary.server != minim.server || !p.searchable() {
+		t.Fatalf("late canceled build replaced the newer index: %+v", p.upnp)
+	}
+}
+
+func TestPlayerUPnPSaveOrderRejectsSupersededBuilds(t *testing.T) {
+	var order playerUPnPSaveOrder
+	var saved []uint64
+	for _, job := range []uint64{1, 3, 2, 3} {
+		err := order.save(job, func() error {
+			saved = append(saved, job)
+			return nil
+		})
+		if (job == 2) != errors.Is(err, errPlayerUPnPSuperseded) {
+			t.Fatalf("job %d: err = %v", job, err)
+		}
+	}
+	if !reflect.DeepEqual(saved, []uint64{1, 3, 3}) {
+		t.Fatalf("saved jobs = %v", saved)
+	}
+}
+
+func TestPlayerUPnPStalledCanceledSaveDoesNotOverwriteNewerIndex(t *testing.T) {
+	plex := playerUPnPConfig{server: "Plex", path: "upnp:/plex?itemType=server"}
+	minim := playerUPnPConfig{server: "Minim", path: "upnp:/minim?itemType=server"}
+	lib := &playerUPnPTestLibrary{cfg: plex}
+	model, ui := playerUPnPTestModel(t, lib, nil)
+	p := ui.presentation()
+	stalled, release := make(chan struct{}), make(chan struct{})
+	lib.mu.Lock()
+	lib.beforeSave = func(index *kefw2.TrackIndex) {
+		if index.ServerName == plex.server {
+			close(stalled)
+			<-release
+		}
+	}
+	lib.mu.Unlock()
+	lib.setBuild(func(_ context.Context, cfg playerUPnPConfig, _ kefw2.IndexProgress) (*kefw2.TrackIndex, error) {
+		return playerUPnPTestIndex(cfg, "Track"), nil
+	})
+	first := playerUPnPTestCommands(t, playerDiscoveryUITestSend(model, playerUPnPIndexMsg{generation: p.generation}))
+	playerQueueUIWait(t, stalled, "stalled save")
+	playerDiscoveryUITestSend(model, playerUPnPCancelIndexMsg{generation: p.generation})
+	if err := lib.library().setServer(minim.server, minim.path); err != nil {
+		t.Fatal(err)
+	}
+	second := playerUPnPTestCommands(t, playerDiscoveryUITestSend(model, playerUPnPIndexMsg{generation: p.generation}))
+	close(release)
+	model.Update(playerUPnPTestAwait(t, first[0]))
+	model.Update(playerUPnPTestAwait(t, second[0]))
+	index, _ := lib.library().load()
+	if index == nil || index.ServerName != minim.server {
+		t.Fatalf("stalled canceled save overwrote the newer index: %+v", index)
+	}
+	if p = ui.presentation(); !p.searchable() {
+		t.Fatalf("newer index is not searchable: %+v", p.upnp)
 	}
 }
