@@ -149,8 +149,8 @@ kefw2 off
 ```
 
 Save the current EQ settings to the local profile library, then load them later
-with the intended audio source selected. The speaker exposes only its active EQ
-profile; saved profiles are local snapshots in the user config directory.
+with the intended audio source selected. Saved profiles are local snapshots in
+the user config directory.
 
 ```shell
 kefw2 --speaker "Office" config eq_profile save "Night listening"
@@ -167,6 +167,28 @@ existing file. Imports accept either a profile JSON file produced by the legacy
 `config eq_profile` command or a versioned library export. The legacy command
 still reads the active profile with no argument and restores a profile from a
 JSON file argument.
+
+The speaker also stores an EQ profile for each input and loads it when that
+input is selected. When you switch away from an input, the speaker stores the
+live EQ for it, updating any other inputs that use the same KEF Connect profile.
+KEF Connect profiles that are not assigned to an input are not stored on the
+speaker.
+
+```shell
+kefw2 --speaker "Office" config eq_profile inputs
+kefw2 --speaker "Office" config eq_profile show --source tv
+kefw2 --speaker "Office" config eq_profile save "Cinema" --profile "Cinema"
+kefw2 --speaker "Office" config eq_profile save "TV" --source tv
+kefw2 --speaker "Office" config eq_profile load "Cinema" --source tv
+kefw2 --speaker "Office" config eq_profile backup office-eq.json
+kefw2 --speaker "Office" config eq_profile restore office-eq.json --dry-run
+kefw2 --speaker "Office" config eq_profile restore office-eq.json --source tv
+```
+
+`save --profile` selects an input's profile by KEF Connect name or ID.
+`load --source` and `restore` change the live EQ for the current input, and the
+stored profile for other inputs, which applies when that input is selected.
+`restore` skips inputs whose profile already matches the backup.
 
 Set the max volume limit
 
@@ -558,6 +580,7 @@ kefw2 events --json
 - [x] Queue management
 - [x] UPnP library search with local indexing
 - [x] Manage local EQ profile snapshots (save/load/import/export)
+- [x] Back up and restore the EQ profiles stored for each input
 - [ ] Play titles from built-in music streaming services (Amazon Music, Deezer, Qobuz, Spotify, Tidal)
 
 ## Library

@@ -42,12 +42,12 @@ type EQProfileV2 struct {
 // GetEQProfileV2 returns the current EQ profile for the active audio source.
 // Each source can have its own EQ profile settings.
 func (s *KEFSpeaker) GetEQProfileV2(ctx context.Context) (EQProfileV2, error) {
-	return parseTypedEQProfile(s.getData(ctx, "kef:eqProfile/v2"))
+	return parseTypedEQProfile(s.getData(ctx, pathEQProfile))
 }
 
 // GetEQProfileV2Raw returns the active EQ profile without discarding unknown fields.
 func (s *KEFSpeaker) GetEQProfileV2Raw(ctx context.Context) (json.RawMessage, error) {
-	return parseRawEQProfileV2(s.getData(ctx, "kef:eqProfile/v2"))
+	return parseRawEQProfileV2(s.getData(ctx, pathEQProfile))
 }
 
 // SetEQProfileV2 applies an EQ profile to the currently selected audio source.
@@ -61,6 +61,10 @@ func (s *KEFSpeaker) SetEQProfileV2(ctx context.Context, profile EQProfileV2) er
 
 // SetEQProfileV2Raw applies a raw profile object, including unknown firmware fields.
 func (s *KEFSpeaker) SetEQProfileV2Raw(ctx context.Context, profile json.RawMessage) error {
+	return s.setEQProfileAt(ctx, pathEQProfile, profile)
+}
+
+func (s *KEFSpeaker) setEQProfileAt(ctx context.Context, path string, profile json.RawMessage) error {
 	trimmed := bytes.TrimSpace(profile)
 	if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
 		return fmt.Errorf("invalid EQ profile: expected a JSON object")
@@ -77,7 +81,7 @@ func (s *KEFSpeaker) SetEQProfileV2Raw(ctx context.Context, profile json.RawMess
 		Path  string          `json:"path"`
 		Role  string          `json:"role"`
 		Value json.RawMessage `json:"value"`
-	}{"kef:eqProfile/v2", roleValue, value})
+	}{path, roleValue, value})
 	if err != nil {
 		return fmt.Errorf("marshaling EQ profile request: %w", err)
 	}

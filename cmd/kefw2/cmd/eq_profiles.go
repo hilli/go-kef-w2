@@ -17,6 +17,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
+
+	"github.com/hilli/go-kef-w2/kefw2"
 )
 
 const eqProfileDocumentVersion = 1
@@ -244,17 +246,48 @@ func writeSavedEQProfile(doc savedEQProfile, overwrite bool) error {
 	return atomicWriteEQProfile(path, append(data, '\n'), overwrite, true)
 }
 
+// selectEQProfileToSave returns the profile chosen by the --source or
+// --profile flags, defaulting to the live profile of the current input.
+func selectEQProfileToSave(cmd *cobra.Command) (kefw2.Source, json.RawMessage, error) {
+	source, _ := cmd.Flags().GetString("source")
+	query, _ := cmd.Flags().GetString("profile")
+	if source != "" && query != "" {
+		return "", nil, fmt.Errorf("--source and --profile cannot be combined")
+	}
+	if source == "" && query == "" {
+		active, err := currentSpeaker.Source(cmd.Context())
+		if err != nil {
+			return "", nil, fmt.Errorf("getting current source: %w", err)
+		}
+		raw, err := currentSpeaker.GetEQProfileV2Raw(cmd.Context())
+		if err != nil {
+			return "", nil, fmt.Errorf("getting EQ profile: %w", err)
+		}
+		return active, raw, nil
+	}
+	_, profiles, err := readInputEQProfiles(cmd.Context())
+	if err != nil {
+		return "", nil, err
+	}
+	var selected inputEQProfile
+	if source != "" {
+		selected, err = findInputEQProfile(profiles, source)
+	} else {
+		selected, err = selectNamedEQProfile(profiles, query)
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	return selected.Source, selected.Profile, nil
+}
+
 func saveCurrentEQProfile(cmd *cobra.Command, name string, overwrite bool) (savedEQProfile, error) {
 	if _, err := eqProfileFilePath(name); err != nil {
 		return savedEQProfile{}, err
 	}
-	source, err := currentSpeaker.Source(cmd.Context())
+	source, raw, err := selectEQProfileToSave(cmd)
 	if err != nil {
-		return savedEQProfile{}, fmt.Errorf("getting current source: %w", err)
-	}
-	raw, err := currentSpeaker.GetEQProfileV2Raw(cmd.Context())
-	if err != nil {
-		return savedEQProfile{}, fmt.Errorf("getting EQ profile: %w", err)
+		return savedEQProfile{}, err
 	}
 	profile, raw, err := decodeEQProfilePayload(raw)
 	if err != nil {
@@ -269,6 +302,57 @@ func saveCurrentEQProfile(cmd *cobra.Command, name string, overwrite bool) (save
 		return savedEQProfile{}, err
 	}
 	return doc, nil
+}
+
+// loadSavedEQProfile writes a saved profile to the --source input, or to the
+// current input's live profile when --source is not given.
+func loadSavedEQProfile(cmd *cobra.Command, name string) (savedEQProfile, kefw2.Source, bool, error) {
+	doc, err := readSavedEQProfile(name)
+	if err != nil {
+		return doc, "", false, err
+	}
+	ctx := cmd.Context()
+	target, _ := cmd.Flags().GetString("source")
+	if target == "" {
+		source, err := currentSpeaker.Source(ctx)
+		if err != nil {
+			return doc, "", false, fmt.Errorf("getting current source: %w", err)
+		}
+		if err := currentSpeaker.SetEQProfileV2Raw(ctx, doc.Profile); err != nil {
+			return doc, "", false, fmt.Errorf("loading EQ profile: %w", err)
+		}
+		return doc, source, true, nil
+	}
+	active, profiles, err := readInputEQProfiles(ctx)
+	if err != nil {
+		return doc, "", false, err
+	}
+	if _, err := findInputEQProfile(profiles, target); err != nil {
+		return doc, "", false, err
+	}
+	live, err := writeInputEQProfile(ctx, active, kefw2.Source(target), doc.Profile)
+	if err != nil {
+		return doc, "", false, fmt.Errorf("loading EQ profile: %w", err)
+	}
+	return doc, kefw2.Source(target), live, nil
+}
+
+// showEQProfile returns the live profile, or the --source input's profile.
+func showEQProfile(cmd *cobra.Command) (json.RawMessage, error) {
+	source, _ := cmd.Flags().GetString("source")
+	if source == "" {
+		raw, err := currentSpeaker.GetEQProfileV2Raw(cmd.Context())
+		if err != nil {
+			return nil, fmt.Errorf("getting EQ profile: %w", err)
+		}
+		return raw, nil
+	}
+	_, profiles, err := readInputEQProfiles(cmd.Context())
+	if err != nil {
+		return nil, err
+	}
+	profile, err := findInputEQProfile(profiles, source)
+	return profile.Profile, err
 }
 
 func importEQProfile(name, file string, overwrite bool) (savedEQProfile, error) {
@@ -351,14 +435,17 @@ func exportEQProfileCompletion(_ *cobra.Command, args []string, prefix string) (
 
 var eqProfileShowCmd = &cobra.Command{
 	Use:               "show [NAME]",
-	Short:             "Show the active or a locally saved EQ profile",
+	Short:             "Show the active, an input's, or a locally saved EQ profile",
 	Args:              cobra.MaximumNArgs(1),
 	ValidArgsFunction: savedEQProfileCompletion,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if len(args) > 0 && cmd.Flags().Changed("source") {
+			return fmt.Errorf("--source cannot be combined with a saved profile NAME")
+		}
 		if len(args) == 0 {
-			raw, err := currentSpeaker.GetEQProfileV2Raw(cmd.Context())
+			raw, err := showEQProfile(cmd)
 			if err != nil {
-				return fmt.Errorf("getting EQ profile: %w", err)
+				return err
 			}
 			if jsonOutput(cmd) {
 				return writeSpeakerJSON(cmd, struct {
@@ -380,7 +467,7 @@ var eqProfileShowCmd = &cobra.Command{
 
 var eqProfileSaveCmd = &cobra.Command{
 	Use:               "save NAME",
-	Short:             "Save the active EQ profile to the local library",
+	Short:             "Save the active or an input's EQ profile to the local library",
 	Args:              cobra.ExactArgs(1),
 	ValidArgsFunction: savedEQProfileCompletion,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -433,28 +520,18 @@ var eqProfileListCmd = &cobra.Command{
 
 var eqProfileLoadCmd = &cobra.Command{
 	Use:               "load NAME",
-	Short:             "Load a local EQ profile onto the active source",
+	Short:             "Load a local EQ profile onto the current or a given input",
 	Args:              cobra.ExactArgs(1),
 	ValidArgsFunction: savedEQProfileCompletion,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		doc, err := readSavedEQProfile(args[0])
+		doc, source, live, err := loadSavedEQProfile(cmd, args[0])
 		if err != nil {
 			return err
 		}
-		source, err := currentSpeaker.Source(cmd.Context())
-		if err != nil {
-			return fmt.Errorf("getting current source: %w", err)
-		}
-		if err := currentSpeaker.SetEQProfileV2Raw(cmd.Context(), doc.Profile); err != nil {
-			return fmt.Errorf("loading EQ profile: %w", err)
-		}
-		if jsonOutput(cmd) {
-			return writeSpeakerJSON(cmd, struct {
-				actionResult
-				Name        string `json:"name"`
-				ProfileName string `json:"profile_name"`
-				Source      string `json:"source"`
-			}{actionResult{"load_eq_profile", true}, doc.Name, doc.ProfileName, string(source)})
+		if !live {
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Stored EQ profile %q (%s) for %s; it applies when %s is selected\n",
+				doc.Name, doc.ProfileName, source, source)
+			return err
 		}
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "Loaded EQ profile %q (%s) to %s source\n",
 			doc.Name, doc.ProfileName, source)
@@ -557,6 +634,13 @@ func writeEQProfileText(cmd *cobra.Command, raw json.RawMessage) error {
 
 func init() {
 	eqProfileSaveCmd.Flags().Bool("force", false, "Replace an existing local profile")
+	eqProfileSaveCmd.Flags().String("source", "", "Save the EQ profile stored for this input")
+	eqProfileSaveCmd.Flags().String("profile", "", "Save the input EQ profile with this KEF Connect name or ID")
+	eqProfileShowCmd.Flags().String("source", "", "Show the EQ profile stored for this input")
+	eqProfileLoadCmd.Flags().String("source", "", "Store the profile for this input instead of the current one")
+	for _, cmd := range []*cobra.Command{eqProfileSaveCmd, eqProfileShowCmd, eqProfileLoadCmd} {
+		_ = cmd.RegisterFlagCompletionFunc("source", SourceCompletion)
+	}
 	eqProfileImportCmd.Flags().Bool("force", false, "Replace an existing local profile")
 	eqProfileExportCmd.Flags().Bool("force", false, "Replace an existing export file")
 
@@ -572,10 +656,13 @@ func init() {
 }
 
 func runEQProfileShowJSON(cmd *cobra.Command, args []string) error {
+	if len(args) > 0 && cmd.Flags().Changed("source") {
+		return fmt.Errorf("--source cannot be combined with a saved profile NAME")
+	}
 	if len(args) == 0 {
-		raw, err := currentSpeaker.GetEQProfileV2Raw(cmd.Context())
+		raw, err := showEQProfile(cmd)
 		if err != nil {
-			return fmt.Errorf("getting EQ profile: %w", err)
+			return err
 		}
 		return writeSpeakerJSON(cmd, struct {
 			EQProfile json.RawMessage `json:"eq_profile"`
@@ -613,23 +700,17 @@ func runEQProfileListJSON(cmd *cobra.Command, _ []string) error {
 }
 
 func runEQProfileLoadJSON(cmd *cobra.Command, args []string) error {
-	doc, err := readSavedEQProfile(args[0])
+	doc, source, live, err := loadSavedEQProfile(cmd, args[0])
 	if err != nil {
 		return err
-	}
-	source, err := currentSpeaker.Source(cmd.Context())
-	if err != nil {
-		return fmt.Errorf("getting current source: %w", err)
-	}
-	if err := currentSpeaker.SetEQProfileV2Raw(cmd.Context(), doc.Profile); err != nil {
-		return fmt.Errorf("loading EQ profile: %w", err)
 	}
 	return writeSpeakerJSON(cmd, struct {
 		actionResult
 		Name        string `json:"name"`
 		ProfileName string `json:"profile_name"`
 		Source      string `json:"source"`
-	}{actionResult{"load_eq_profile", true}, doc.Name, doc.ProfileName, string(source)})
+		Live        bool   `json:"live"`
+	}{actionResult{"load_eq_profile", true}, doc.Name, doc.ProfileName, string(source), live})
 }
 
 func runEQProfileDeleteJSON(cmd *cobra.Command, args []string) error {

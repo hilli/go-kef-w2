@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Event-driven `status watch` with live artwork, keyboard controls, and `--ascii` and `--minimal` display options. `--json` streams complete status snapshots as JSON Lines; watch falls back to polling while reconnecting.
 - Local EQ profile library with `show`, `save`, `list`, `load`, `delete`, `import`, and `export`, including profile-name completion and JSON output. Snapshots preserve unknown speaker fields and can be loaded onto the currently selected source.
 - Restore a complete EQ profile JSON file with `config eq_profile PROFILE.json`; imports accept both these files and versioned library exports.
+- Per-input EQ profiles: `config eq_profile inputs` lists the profile the speaker stores for each input, `backup` and `restore` save and restore them all, `save --source`/`--profile` saves a specific input or KEF Connect profile, and `show --source` and `load --source` read and write one input.
+- Library methods `GetDedicatedEQProfilesRaw`, `GetDedicatedEQProfileRaw`, and `SetDedicatedEQProfileRaw` for the per-input EQ profiles.
 - Library methods for setting typed and raw EQ profiles and registering event clients with a context, plus options for player-data invalidations and poll observation.
 
 ### Changed
