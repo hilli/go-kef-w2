@@ -137,7 +137,7 @@ func playerAddressLines(address string, width int) []string {
 }
 
 func playerMainLines(m *playerModel) []string {
-	lines := []string{"KEF Player | " + m.layout}
+	lines := []string{"KEF Player"}
 	if m.target == nil {
 		lines = append(lines, "Speaker: none selected  [S choose]")
 	} else {

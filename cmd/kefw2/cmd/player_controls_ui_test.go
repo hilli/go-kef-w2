@@ -129,8 +129,7 @@ func newPlayerControlsUITestHarness(t *testing.T) *playerControlsUITestHarness {
 	}
 	a := playerSpeaker{Name: "Living", IPAddress: "a"}
 	b := playerSpeaker{Name: "Bedroom", IPAddress: "b"}
-	h.model = newPlayerModel(context.Background(), playerListeningDesk,
-		playerSelection{configured: []playerSpeaker{a, b}, selected: &a}, h.factory.newSession)
+	h.model = newPlayerModel(context.Background(), playerSelection{configured: []playerSpeaker{a, b}, selected: &a}, h.factory.newSession)
 	h.ui = newPlayerControlsUI()
 	h.ui.backendFactory = func(target playerSpeaker) (playerControlsUIBackend, error) {
 		return &playerControlsUITestBackend{target: target, calls: h.calls, record: h.record}, nil

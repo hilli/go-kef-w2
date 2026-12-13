@@ -282,9 +282,9 @@ func TestPlayerUPnPIndexCancelFailureAndRetry(t *testing.T) {
 }
 
 func TestPlayerUPnPReadyLibraryEnablesSearchKeys(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerDiscoveryBrowser, playerSelection{}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
 	m.generation = 3
-	m.ui = newPlayerLayoutUI(playerDiscoveryBrowser, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.discovery = newPlayerDiscoveryUI()
 	d := m.ui.discovery
 	d.service, d.generation, d.hasTarget = playerDiscoveryUPnP, 3, true

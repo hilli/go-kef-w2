@@ -241,7 +241,7 @@ func TestPlayerStopUsesCLIControlAndRestoresRadioQueue(t *testing.T) {
 
 func TestPlayerStopShortcutAndButtonDoNotDependOnPauseSupport(t *testing.T) {
 	for _, mouse := range []bool{false, true} {
-		m := testPlayerArtworkModel(t, playerListeningDesk)
+		m := testPlayerArtworkModel(t)
 		m.ui.controls = newPlayerControlsUI()
 		testPlayerArtworkStatus(m, "Radio", "")
 		m.ui.controls.state = playerControlsUIState{ready: true, confirmed: m.snapshot}

@@ -147,9 +147,7 @@ func (ui *playerLayoutUI) discoveryView(m *playerModel) bloom.Child {
 	children := []bloom.Child{
 		bloom.Fixed(1, ui.title(m, playerPaneDiscover)), bloom.Fixed(1, services),
 	}
-	if ui.layout == playerListeningDesk {
-		children = append(children, bloom.Fixed(1, ui.discoverySearch()))
-	}
+	children = append(children, bloom.Fixed(1, ui.discoverySearch()))
 	titleRows := 0
 	var podcastTitle []bloom.Child
 	if p.state.page.title != "" {

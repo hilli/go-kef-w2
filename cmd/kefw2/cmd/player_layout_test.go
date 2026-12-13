@@ -20,33 +20,44 @@ import (
 	"github.com/hilli/go-kef-w2/kefw2"
 )
 
-func TestPlayerLayoutPersistenceIsolationAndInvalidFiles(t *testing.T) {
+// playerTestRightPanes are the panes the right-hand slot can show.
+var playerTestRightPanes = []string{ModeQueue, playerPaneDetails}
+
+func playerTestArrangement(right string) playerArrangement {
+	a := playerDefaultArrangement()
+	if right != ModeQueue {
+		a.Order[2] = right
+		a.Width[right] = a.Width[ModeQueue]
+		delete(a.Width, ModeQueue)
+	}
+	return a
+}
+
+func TestPlayerLayoutPersistenceAndInvalidFiles(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "player-layout.yaml")
-	desk := playerDefaultArrangement(playerListeningDesk)
-	desk.Order[0], desk.Order[1] = desk.Order[1], desk.Order[0]
-	desk.Width["sources"] = 30
-	if err := playerSaveLayouts(path, playerListeningDesk, desk, false); err != nil {
-		t.Fatal(err)
+	for _, right := range playerTestRightPanes {
+		want := playerTestArrangement(right)
+		want.Order[0], want.Order[1] = want.Order[1], want.Order[0]
+		want.Width["sources"] = 30
+		if err := playerSaveLayout(path, want, false); err != nil {
+			t.Fatal(err)
+		}
+		got, err := playerReadLayout(path)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s arrangement did not round-trip: %+v, %v", right, got, err)
+		}
 	}
-	browser := playerDefaultArrangement(playerDiscoveryBrowser)
-	browser.Width["details"] = 50
-	if err := playerSaveLayouts(path, playerDiscoveryBrowser, browser, false); err != nil {
-		t.Fatal(err)
-	}
-	file, err := playerReadLayouts(path)
-	if err != nil || !reflect.DeepEqual(file.Layouts[playerListeningDesk], desk) ||
-		!reflect.DeepEqual(file.Layouts[playerDiscoveryBrowser], browser) {
-		t.Fatalf("arrangements not isolated: %+v, %v", file, err)
-	}
+	desk := playerDefaultArrangement()
 	for _, invalid := range []string{
-		"version: 99\nlayouts: {}\n",
-		"version: 1\nlayouts:\n  listening-desk:\n    order: [sources, sources, queue]\n    width: {sources: 20, discover: 40, queue: 30}\n",
+		"version: 99\nlayout: {}\n",
+		"version: 2\nlayout:\n  order: [sources, sources, queue]\n  width: {sources: 20, discover: 42, queue: 30}\n",
+		"version: 2\nlayout:\n  order: [sources, queue, details]\n  width: {sources: 20, queue: 42, details: 30}\n",
 		"version: [\n",
 	} {
 		if err := os.WriteFile(path, []byte(invalid), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := playerSaveLayouts(path, playerListeningDesk, desk, false); err == nil {
+		if err := playerSaveLayout(path, desk, false); err == nil {
 			t.Fatal("invalid layout was silently overwritten")
 		}
 		data, err := os.ReadFile(path)
@@ -54,8 +65,55 @@ func TestPlayerLayoutPersistenceIsolationAndInvalidFiles(t *testing.T) {
 			t.Fatalf("invalid data changed: %q, %v", data, err)
 		}
 	}
-	if err := playerSaveLayouts(path, playerListeningDesk, playerDefaultArrangement(playerListeningDesk), true); err != nil {
+	if err := playerSaveLayout(path, desk, true); err != nil {
 		t.Fatalf("explicit reset failed: %v", err)
+	}
+}
+
+func TestPlayerLayoutMigratesVersion1ListeningDesk(t *testing.T) {
+	browser := `  discovery-browser:
+    order: [sources, discover, details]
+    width: {sources: 18, discover: 38, details: 40}
+`
+	desk := `  listening-desk:
+    order: [discover, sources, queue]
+    width: {sources: 24, discover: 42, queue: 33}
+`
+	carried := playerDefaultArrangement()
+	carried.Order[0], carried.Order[1] = carried.Order[1], carried.Order[0]
+	carried.Width[playerPaneSources], carried.Width[ModeQueue] = 24, 33
+	for _, test := range []struct {
+		name, layouts string
+		want          playerArrangement
+	}{
+		{"listening-desk", browser + desk, carried},
+		{"without-listening-desk", browser, playerDefaultArrangement()},
+		{"invalid-listening-desk", strings.Replace(desk, "[discover, sources, queue]", "[sources, sources, queue]", 1),
+			playerDefaultArrangement()},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "player-layout.yaml")
+			if err := os.WriteFile(path, []byte("version: 1\nlayouts:\n"+test.layouts), 0600); err != nil {
+				t.Fatal(err)
+			}
+			m := newPlayerModel(context.Background(), playerSelection{}, nil)
+			m.ui = newPlayerLayoutUI(filepath.Join(dir, "kefw2.yaml"))
+			m.addExtension(m.ui.extension())
+			if m.ui.error != nil || !reflect.DeepEqual(m.ui.arrangement, test.want) {
+				t.Fatalf("version 1 file loaded %+v %v, want %+v", m.ui.arrangement, m.ui.error, test.want)
+			}
+			for _, key := range []rune{'p', 'b'} {
+				m.Update(tea.KeyPressMsg{Code: key})
+			}
+			test.want.BottomOrder[0], test.want.BottomOrder[1] = test.want.BottomOrder[1], test.want.BottomOrder[0]
+			data, err := os.ReadFile(path)
+			got, readErr := playerReadLayout(path)
+			if err != nil || readErr != nil || !strings.HasPrefix(string(data), "version: 2\n") ||
+				!reflect.DeepEqual(got, test.want) {
+				t.Fatalf("saving did not rewrite the version 1 file: %q %v %v", data, err, readErr)
+			}
+		})
 	}
 }
 
@@ -65,7 +123,7 @@ func TestPlayerLayoutWriteFailureAndMoveCancel(t *testing.T) {
 	if err := os.WriteFile(path, []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ui := newPlayerLayoutUI(playerListeningDesk, filepath.Join(path, "kefw2.yaml"))
+	ui := newPlayerLayoutUI(filepath.Join(path, "kefw2.yaml"))
 	before := playerCopyArrangement(ui.arrangement)
 	ui.pane = "sources"
 	ui.startMode("move")
@@ -84,36 +142,9 @@ func TestPlayerLayoutWriteFailureAndMoveCancel(t *testing.T) {
 	}
 }
 
-func TestPlayerLayoutResetPreservesOtherValidArrangement(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "player-layout.yaml")
-	data := `version: 1
-layouts:
-  listening-desk:
-    order: [sources, sources, queue]
-    width: {sources: 24, discover: 42, queue: 32}
-  discovery-browser:
-    order: [discover, sources, details]
-    width: {sources: 22, discover: 50, details: 40}
-`
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := playerSaveLayouts(path, playerListeningDesk, playerDefaultArrangement(playerListeningDesk), true); err != nil {
-		t.Fatal(err)
-	}
-	file, err := playerReadLayouts(path)
-	want := playerDefaultArrangement(playerDiscoveryBrowser)
-	want.Order[0], want.Order[1] = want.Order[1], want.Order[0]
-	want.Width[playerPaneDiscover] = 50
-	want.Width[playerPaneSources] = 22
-	if err != nil || !reflect.DeepEqual(file.Layouts[playerDiscoveryBrowser], want) {
-		t.Fatalf("reset lost other valid arrangement: %+v, %v", file, err)
-	}
-}
-
 func TestPlayerPhysicalInputExternalAudioLabel(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.addExtension(m.ui.extension())
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	for _, source := range []kefw2.Source{
@@ -135,7 +166,7 @@ func TestPlayerPhysicalInputExternalAudioLabel(t *testing.T) {
 }
 
 func TestPlayerChooserFilterAndEscape(t *testing.T) {
-	model := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{
+	model := newPlayerModel(context.Background(), playerSelection{
 		configured: []playerSpeaker{
 			{Name: "Twin", Model: "LS60", IPAddress: "10.0.0.1"},
 			{Name: "Twin", Model: "LSX", IPAddress: "10.0.0.2"},
@@ -167,10 +198,11 @@ func TestPlayerChooserFilterAndEscape(t *testing.T) {
 }
 
 func TestPlayerLayoutsRenderAndKeepCollapsedPanesReachable(t *testing.T) {
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		t.Run(layout, func(t *testing.T) {
-			m := newPlayerModel(context.Background(), layout, playerSelection{}, nil)
-			m.ui = newPlayerLayoutUI(layout, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	for _, right := range playerTestRightPanes {
+		t.Run(right, func(t *testing.T) {
+			m := newPlayerModel(context.Background(), playerSelection{}, nil)
+			m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
+			m.ui.arrangement = playerTestArrangement(right)
 			m.addExtension(m.ui.extension())
 			for _, size := range []struct {
 				w, h int
@@ -200,8 +232,8 @@ func TestPlayerLayoutsRenderAndKeepCollapsedPanesReachable(t *testing.T) {
 }
 
 func TestPlayerLayoutKeyboardPreviewAndZoom(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.addExtension(m.ui.extension())
 	before := playerCopyArrangement(m.ui.arrangement)
 	for _, key := range []rune{'p', 'm'} {
@@ -230,8 +262,8 @@ func TestPlayerLayoutKeyboardPreviewAndZoom(t *testing.T) {
 }
 
 func TestPlayerLayoutResizeDuringDragCancels(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.addExtension(m.ui.extension())
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	view := m.View()
@@ -263,8 +295,8 @@ func TestPlayerLayoutResizeDuringDragCancels(t *testing.T) {
 }
 
 func TestPlayerSearchCapturesShortcutCharacters(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerDiscoveryBrowser, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerDiscoveryBrowser, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.discovery = newPlayerDiscoveryUI()
 	m.addExtension(m.ui.extension())
 	m.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
@@ -285,8 +317,8 @@ func TestPlayerSearchCapturesShortcutCharacters(t *testing.T) {
 }
 
 func TestPlayerLayoutLostReleaseCancelsInsteadOfCommitting(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.addExtension(m.ui.extension())
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	view := m.View()
@@ -311,9 +343,9 @@ func TestPlayerLayoutLostReleaseCancelsInsteadOfCommitting(t *testing.T) {
 }
 
 func TestPlayerDiscoveryRadioConfirmationCapturesTargetAndGeneration(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
 	m.generation = 7
-	ui := newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	ui := newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	ui.discovery = newPlayerDiscoveryUI()
 	ui.discovery.generation = 7
 	request := playerDiscoveryRequestID{generation: 7, sequence: 4}
@@ -343,9 +375,9 @@ func TestPlayerDiscoveryRadioConfirmationCapturesTargetAndGeneration(t *testing.
 }
 
 func TestPlayerCompactRadioConfirmationMouseRetainsRequest(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
 	m.generation = 7
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.discovery = newPlayerDiscoveryUI()
 	m.ui.discovery.generation = 7
 	request := playerDiscoveryRequestID{generation: 7, sequence: 4}
@@ -379,72 +411,70 @@ func TestPlayerCompactRadioConfirmationMouseRetainsRequest(t *testing.T) {
 }
 
 func TestPlayerConfirmationKeyboardNavigation(t *testing.T) {
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		for _, kind := range []string{"radio", "queue"} {
-			for _, test := range []struct {
-				name   string
-				keys   []tea.KeyPressMsg
-				final  tea.KeyPressMsg
-				accept bool
-			}{
-				{name: "default-cancel"},
-				{name: "tab-confirm", keys: []tea.KeyPressMsg{{Code: tea.KeyTab}}, accept: true},
-				{name: "shift-tab-confirm", keys: []tea.KeyPressMsg{{Code: tea.KeyTab, Mod: tea.ModShift}}, accept: true},
-				{name: "tab-wrap-cancel", keys: []tea.KeyPressMsg{{Code: tea.KeyTab}, {Code: tea.KeyTab}}},
-				{name: "left-confirm", keys: []tea.KeyPressMsg{{Code: tea.KeyLeft}}, accept: true},
-				{name: "right-cancel", keys: []tea.KeyPressMsg{{Code: tea.KeyLeft}, {Code: tea.KeyRight}}},
-				{name: "y-confirms", final: tea.KeyPressMsg{Code: 'y', Text: "y"}, accept: true},
-				{name: "n-cancels", keys: []tea.KeyPressMsg{{Code: tea.KeyLeft}}, final: tea.KeyPressMsg{Code: 'n', Text: "n"}},
-				{name: "escape-cancels", keys: []tea.KeyPressMsg{{Code: tea.KeyLeft}}, final: tea.KeyPressMsg{Code: tea.KeyEsc}},
-			} {
-				t.Run(layout+"/"+kind+"/"+test.name, func(t *testing.T) {
-					m := newPlayerModel(context.Background(), layout, playerSelection{}, nil)
-					m.generation = 7
-					m.ui = newPlayerLayoutUI(layout, filepath.Join(t.TempDir(), "kefw2.yaml"))
-					m.addExtension(m.ui.extension())
-					request := playerDiscoveryRequestID{generation: 7, sequence: 4}
-					snapshot := &playerQueueSnapshot{}
+	for _, kind := range []string{"radio", "queue"} {
+		for _, test := range []struct {
+			name   string
+			keys   []tea.KeyPressMsg
+			final  tea.KeyPressMsg
+			accept bool
+		}{
+			{name: "default-cancel"},
+			{name: "tab-confirm", keys: []tea.KeyPressMsg{{Code: tea.KeyTab}}, accept: true},
+			{name: "shift-tab-confirm", keys: []tea.KeyPressMsg{{Code: tea.KeyTab, Mod: tea.ModShift}}, accept: true},
+			{name: "tab-wrap-cancel", keys: []tea.KeyPressMsg{{Code: tea.KeyTab}, {Code: tea.KeyTab}}},
+			{name: "left-confirm", keys: []tea.KeyPressMsg{{Code: tea.KeyLeft}}, accept: true},
+			{name: "right-cancel", keys: []tea.KeyPressMsg{{Code: tea.KeyLeft}, {Code: tea.KeyRight}}},
+			{name: "y-confirms", final: tea.KeyPressMsg{Code: 'y', Text: "y"}, accept: true},
+			{name: "n-cancels", keys: []tea.KeyPressMsg{{Code: tea.KeyLeft}}, final: tea.KeyPressMsg{Code: 'n', Text: "n"}},
+			{name: "escape-cancels", keys: []tea.KeyPressMsg{{Code: tea.KeyLeft}}, final: tea.KeyPressMsg{Code: tea.KeyEsc}},
+		} {
+			t.Run(kind+"/"+test.name, func(t *testing.T) {
+				m := newPlayerModel(context.Background(), playerSelection{}, nil)
+				m.generation = 7
+				m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
+				m.addExtension(m.ui.extension())
+				request := playerDiscoveryRequestID{generation: 7, sequence: 4}
+				snapshot := &playerQueueSnapshot{}
+				if kind == "radio" {
+					m.ui.discovery = newPlayerDiscoveryUI()
+					m.ui.discovery.generation = 7
+					m.ui.discovery.confirmation = &playerDiscoveryConfirmation{
+						request: request, item: kefw2.ContentItem{Title: "Station"}, clearsQueue: true,
+					}
+				} else {
+					m.ui.openQueueClear(playerQueueClearMsg{Generation: 7, Snapshot: snapshot})
+					m.ui.searchActive = true
+					m.ui.search.Focus()
+				}
+				m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+				if !strings.Contains(m.View().Content, ">[Cancel]") {
+					t.Fatal("dialog did not visibly default to Cancel")
+				}
+				for _, key := range test.keys {
+					_, command := m.Update(key)
+					if messages := playerLayoutTestMessages(command); len(messages) != 0 {
+						t.Fatalf("navigation dispatched an action: %#v", messages)
+					}
+				}
+				label := ">[Cancel]"
+				if len(test.keys) > 0 && (test.keys[len(test.keys)-1].Code == tea.KeyLeft ||
+					test.name == "tab-confirm" || test.name == "shift-tab-confirm") {
+					label = ">[Confirm]"
 					if kind == "radio" {
-						m.ui.discovery = newPlayerDiscoveryUI()
-						m.ui.discovery.generation = 7
-						m.ui.discovery.confirmation = &playerDiscoveryConfirmation{
-							request: request, item: kefw2.ContentItem{Title: "Station"}, clearsQueue: true,
-						}
-					} else {
-						m.ui.openQueueClear(playerQueueClearMsg{Generation: 7, Snapshot: snapshot})
-						m.ui.searchActive = true
-						m.ui.search.Focus()
+						label = ">[Save & play]"
 					}
-					m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-					if !strings.Contains(m.View().Content, ">[Cancel]") {
-						t.Fatal("dialog did not visibly default to Cancel")
-					}
-					for _, key := range test.keys {
-						_, command := m.Update(key)
-						if messages := playerLayoutTestMessages(command); len(messages) != 0 {
-							t.Fatalf("navigation dispatched an action: %#v", messages)
-						}
-					}
-					label := ">[Cancel]"
-					if len(test.keys) > 0 && (test.keys[len(test.keys)-1].Code == tea.KeyLeft ||
-						test.name == "tab-confirm" || test.name == "shift-tab-confirm") {
-						label = ">[Confirm]"
-						if kind == "radio" {
-							label = ">[Save & play]"
-						}
-					}
-					if !strings.Contains(m.View().Content, label) {
-						t.Fatalf("selected button %q was not visible", label)
-					}
-					final := test.final
-					if final.Code == 0 {
-						final = tea.KeyPressMsg{Code: tea.KeyEnter}
-					}
-					_, command := m.Update(final)
-					messages := playerLayoutTestMessages(command)
-					assertPlayerConfirmationMessages(t, m, messages, kind, test.accept, request, snapshot)
-				})
-			}
+				}
+				if !strings.Contains(m.View().Content, label) {
+					t.Fatalf("selected button %q was not visible", label)
+				}
+				final := test.final
+				if final.Code == 0 {
+					final = tea.KeyPressMsg{Code: tea.KeyEnter}
+				}
+				_, command := m.Update(final)
+				messages := playerLayoutTestMessages(command)
+				assertPlayerConfirmationMessages(t, m, messages, kind, test.accept, request, snapshot)
+			})
 		}
 	}
 }
@@ -480,8 +510,8 @@ func assertPlayerConfirmationMessages(t *testing.T, m *playerModel, messages []t
 }
 
 func TestPlayerNewDiscoveryConfirmationResetsToCancel(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.discovery = newPlayerDiscoveryUI()
 	m.addExtension(m.ui.extension())
 	m.ui.discovery.confirmation = &playerDiscoveryConfirmation{}
@@ -516,9 +546,9 @@ func playerLayoutTestMessages(command tea.Cmd) []tea.Msg {
 }
 
 func TestPlayerQueueKeyboardUsesRenderedSnapshot(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
 	m.generation = 9
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.queue = newPlayerQueueUI()
 	snapshot := &playerQueueSnapshot{rows: []kefw2.ContentItem{{Title: "one"}, {Title: "two"}}}
 	m.ui.queue.current = playerQueueUIState{Generation: 9, Snapshot: snapshot, Ready: true}
@@ -545,62 +575,60 @@ func TestPlayerQueueKeyboardUsesRenderedSnapshot(t *testing.T) {
 }
 
 func TestPlayerQueueRecoverySeparatesAndHighlightsAvailableActions(t *testing.T) {
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		for _, reviewReady := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/review=%t", layout, reviewReady), func(t *testing.T) {
-				m := newPlayerModel(context.Background(), layout, playerSelection{}, nil)
-				m.generation = 9
-				m.ui = newPlayerLayoutUI(layout, filepath.Join(t.TempDir(), "kefw2.yaml"))
-				m.ui.queue = newPlayerQueueUI()
-				snapshot := &playerQueueSnapshot{rows: []kefw2.ContentItem{{Title: "one"}, {Title: "two"}}}
-				m.ui.queue.current = playerQueueUIState{
-					Generation: 9, Snapshot: snapshot, Ready: true, Uncertain: true,
-					ReviewReady: reviewReady, ReviewID: 42, Err: errPlayerQueueUncertain,
+	for _, reviewReady := range []bool{false, true} {
+		t.Run(fmt.Sprintf("review=%t", reviewReady), func(t *testing.T) {
+			m := newPlayerModel(context.Background(), playerSelection{}, nil)
+			m.generation = 9
+			m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
+			m.ui.queue = newPlayerQueueUI()
+			snapshot := &playerQueueSnapshot{rows: []kefw2.ContentItem{{Title: "one"}, {Title: "two"}}}
+			m.ui.queue.current = playerQueueUIState{
+				Generation: 9, Snapshot: snapshot, Ready: true, Uncertain: true,
+				ReviewReady: reviewReady, ReviewID: 42, Err: errPlayerQueueUncertain,
+			}
+			m.ui.pane, m.ui.zoom = ModeQueue, ModeQueue
+			m.ui.focus.Set(ModeQueue)
+			m.addExtension(m.ui.extension())
+			m.Update(tea.WindowSizeMsg{Width: 80, Height: 40})
+			content := ansi.Strip(m.View().Content)
+			for _, text := range []string{"QUEUE NEEDS REVIEW", "Reload and review order.", "[r Reload]", "[a Review OK]", "one"} {
+				if !strings.Contains(content, text) {
+					t.Fatalf("recovery omitted %q", text)
 				}
-				m.ui.pane, m.ui.zoom = ModeQueue, ModeQueue
-				m.ui.focus.Set(ModeQueue)
-				m.addExtension(m.ui.extension())
-				m.Update(tea.WindowSizeMsg{Width: 80, Height: 40})
-				content := ansi.Strip(m.View().Content)
-				for _, text := range []string{"QUEUE NEEDS REVIEW", "Reload and review order.", "[r Reload]", "[a Review OK]", "one"} {
-					if !strings.Contains(content, text) {
-						t.Fatalf("recovery omitted %q", text)
-					}
+			}
+			recovery, recoveryOK := m.ui.root.Frame().Rect("queue-recovery")
+			controls, controlsOK := m.ui.root.Frame().Rect("queue-controls")
+			if !recoveryOK || !controlsOK || recovery.Dy() != 6 || controls.Dy() != 4 ||
+				recovery.Max.Y > controls.Min.Y {
+				t.Fatalf("recovery and controls are not separate frames: %v %v", recovery, controls)
+			}
+			reload := playerNodeCells(t, m, "queue-reload")[0]
+			review := playerNodeCells(t, m, "queue-review")[0]
+			if !playerSameColor(reload.Style.Bg, playerWarningColor) {
+				t.Fatal("available Reload is not highlighted")
+			}
+			if playerSameColor(review.Style.Bg, playerSuccessColor) != reviewReady {
+				t.Fatal("Review OK highlight does not match readback availability")
+			}
+			for _, id := range []string{"queue-play", "queue-shuffle", "queue-repeat"} {
+				if !playerSameColor(playerNodeCells(t, m, id)[0].Style.Fg, playerMutedColor) {
+					t.Fatalf("disabled %s is not dimmed", id)
 				}
-				recovery, recoveryOK := m.ui.root.Frame().Rect("queue-recovery")
-				controls, controlsOK := m.ui.root.Frame().Rect("queue-controls")
-				if !recoveryOK || !controlsOK || recovery.Dy() != 6 || controls.Dy() != 4 ||
-					recovery.Max.Y > controls.Min.Y {
-					t.Fatalf("recovery and controls are not separate frames: %v %v", recovery, controls)
+			}
+			assertPlayerQueueRecoveryClicks(t, m, reviewReady)
+			m.ui.queue.current.Busy = true
+			m.View()
+			if playerSameColor(playerNodeCells(t, m, "queue-reload")[0].Style.Bg, playerWarningColor) ||
+				playerSameColor(playerNodeCells(t, m, "queue-review")[0].Style.Bg, playerSuccessColor) {
+				t.Fatal("busy recovery actions remain highlighted")
+			}
+			for _, id := range []string{"queue-reload", "queue-review"} {
+				command, _ := m.ui.root.Click(id)
+				if messages := playerLayoutTestMessages(command); len(messages) != 0 {
+					t.Fatalf("busy %s dispatched a request: %#v", id, messages)
 				}
-				reload := playerNodeCells(t, m, "queue-reload")[0]
-				review := playerNodeCells(t, m, "queue-review")[0]
-				if !playerSameColor(reload.Style.Bg, playerWarningColor) {
-					t.Fatal("available Reload is not highlighted")
-				}
-				if playerSameColor(review.Style.Bg, playerSuccessColor) != reviewReady {
-					t.Fatal("Review OK highlight does not match readback availability")
-				}
-				for _, id := range []string{"queue-play", "queue-shuffle", "queue-repeat"} {
-					if !playerSameColor(playerNodeCells(t, m, id)[0].Style.Fg, playerMutedColor) {
-						t.Fatalf("disabled %s is not dimmed", id)
-					}
-				}
-				assertPlayerQueueRecoveryClicks(t, m, reviewReady)
-				m.ui.queue.current.Busy = true
-				m.View()
-				if playerSameColor(playerNodeCells(t, m, "queue-reload")[0].Style.Bg, playerWarningColor) ||
-					playerSameColor(playerNodeCells(t, m, "queue-review")[0].Style.Bg, playerSuccessColor) {
-					t.Fatal("busy recovery actions remain highlighted")
-				}
-				for _, id := range []string{"queue-reload", "queue-review"} {
-					command, _ := m.ui.root.Click(id)
-					if messages := playerLayoutTestMessages(command); len(messages) != 0 {
-						t.Fatalf("busy %s dispatched a request: %#v", id, messages)
-					}
-				}
-			})
-		}
+			}
+		})
 	}
 }
 
@@ -623,8 +651,8 @@ func assertPlayerQueueRecoveryClicks(t *testing.T, m *playerModel, reviewReady b
 func TestPlayerQueueRecoveryKeepsNavigationAndGlobalKeysAvailable(t *testing.T) {
 	for _, busy := range []bool{false, true} {
 		t.Run(fmt.Sprintf("busy=%t", busy), func(t *testing.T) {
-			m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-			m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+			m := newPlayerModel(context.Background(), playerSelection{}, nil)
+			m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 			m.ui.queue = newPlayerQueueUI()
 			m.ui.queue.current = playerQueueUIState{
 				Generation: 9, Ready: true, Uncertain: true, Busy: busy, ReviewReady: true, ReviewID: 42,
@@ -669,9 +697,9 @@ func TestPlayerQueueRecoveryKeepsNavigationAndGlobalKeysAvailable(t *testing.T) 
 }
 
 func TestPlayerMuteKeyUsesCapturedGeneration(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
 	m.generation = 12
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.controls = newPlayerControlsUI()
 	m.ui.controls.state = playerControlsUIState{ready: true, epoch: 42, confirmed: &statusSnapshot{
 		Data: statusResponse{Power: kefw2.SpeakerStatusOn, Source: kefw2.SourceWiFi},
@@ -702,9 +730,9 @@ func TestPlayerSourceChooserVisibleBeforeKeyboardAndMouseSwitch(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("%s-%d", test.method, test.width), func(t *testing.T) {
 			target := playerSpeaker{Name: "Office", IPAddress: "office"}
-			m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{selected: &target}, nil)
+			m := newPlayerModel(context.Background(), playerSelection{selected: &target}, nil)
 			m.generation = 4
-			m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+			m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 			m.ui.controls = newPlayerControlsUI()
 			m.ui.controls.state.ready = true
 			m.ui.controls.state.epoch = 42
@@ -758,19 +786,17 @@ func TestPlayerSourceChooserVisibleBeforeKeyboardAndMouseSwitch(t *testing.T) {
 func TestPlayerModalsHaveOpaqueBoundedFrames(t *testing.T) {
 	for _, size := range []struct {
 		width, height int
-		layout        string
 	}{
-		{60, 18, playerListeningDesk}, {80, 24, playerListeningDesk}, {160, 44, playerListeningDesk},
-		{60, 18, playerDiscoveryBrowser}, {80, 24, playerDiscoveryBrowser}, {160, 44, playerDiscoveryBrowser},
+		{60, 18}, {80, 24}, {160, 44},
 	} {
 		for _, kind := range []string{"speaker", "source", "queue-clear", "discovery-confirm", "help", "pane-menu"} {
-			t.Run(fmt.Sprintf("%s-%s-%d", kind, size.layout, size.width), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s-%d", kind, size.width), func(t *testing.T) {
 				target := playerSpeaker{Name: "Living", IPAddress: "10.0.0.1"}
 				selection := playerSelection{selected: &target, configured: []playerSpeaker{target, {
 					Name: "Office", IPAddress: "10.0.0.2",
 				}}}
-				m := newPlayerModel(context.Background(), size.layout, selection, nil)
-				m.ui = newPlayerLayoutUI(size.layout, filepath.Join(t.TempDir(), "kefw2.yaml"))
+				m := newPlayerModel(context.Background(), selection, nil)
+				m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 				m.ui.controls = newPlayerControlsUI()
 				m.ui.controls.state = playerControlsUIState{ready: true, epoch: 1, supportedSources: []kefw2.Source{kefw2.SourceWiFi}}
 				m.ui.queue = newPlayerQueueUI()
@@ -855,8 +881,8 @@ func TestPlayerSpeakerChooserFitsManySpeakersAtCompactHeight(t *testing.T) {
 	for i := 0; i < 30; i++ {
 		speakers = append(speakers, playerSpeaker{Name: fmt.Sprintf("Speaker %02d", i), IPAddress: fmt.Sprint(i)})
 	}
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{configured: speakers}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{configured: speakers}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.addExtension(m.ui.extension())
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	m.openSpeakerChooser()
@@ -873,8 +899,8 @@ func TestPlayerSpeakerChooserFitsManySpeakersAtCompactHeight(t *testing.T) {
 }
 
 func TestPlayerSourceChooserClosesWhenReadinessEpochChanges(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.controls = newPlayerControlsUI()
 	m.ui.controls.state = playerControlsUIState{ready: true, epoch: 42, supportedSources: []kefw2.Source{kefw2.SourceWiFi}}
 	m.addExtension(m.ui.extension())
@@ -893,7 +919,7 @@ func TestPlayerSourceChooserClosesWhenReadinessEpochChanges(t *testing.T) {
 func TestPlayerConfirmedControlReadbackDrivesStatus(t *testing.T) {
 	h := newPlayerControlsUITestHarness(t)
 	m := h.model
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.controls = h.ui
 	m.addExtension(m.ui.extension())
 	h.send(tea.WindowSizeMsg{Width: 140, Height: 40})
@@ -946,9 +972,9 @@ func TestPlayerConfirmedControlReadbackDrivesStatus(t *testing.T) {
 
 func TestPlayerCompactHeaderKeepsConnectionWithUnicodeName(t *testing.T) {
 	target := playerSpeaker{Name: strings.Repeat("長い名前🎵", 16), IPAddress: "192.0.2.123", Configured: true}
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{selected: &target}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{selected: &target}, nil)
 	m.connection = playerReady
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.addExtension(m.ui.extension())
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	line := strings.Split(m.View().Content, "\n")[0]
@@ -977,10 +1003,9 @@ func assertPlayerLongUnicodeSpeakerIdentity(t *testing.T, width, height int, fir
 	name := strings.Repeat("同じ名前🎧", 20)
 	first := playerSpeaker{Name: name, IPAddress: firstIP, Configured: true}
 	second := playerSpeaker{Name: name, IPAddress: secondIP, Configured: true}
-	m := newPlayerModel(context.Background(), playerListeningDesk,
-		playerSelection{selected: &first, configured: []playerSpeaker{first, second}}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{selected: &first, configured: []playerSpeaker{first, second}}, nil)
 	m.connection = playerReady
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.controls = newPlayerControlsUI()
 	m.ui.controls.state = playerControlsUIState{ready: true, epoch: 1}
 	m.ui.queue = newPlayerQueueUI()
@@ -1042,14 +1067,14 @@ func assertPlayerLongUnicodeSpeakerIdentity(t *testing.T, width, height int, fir
 }
 
 func TestPlayerCompactDockShowsConfirmedPowerTrackAndProgress(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
 	m.generation = 8
 	m.snapshot = &statusSnapshot{Data: statusResponse{Source: kefw2.SourceOptical}}
 	confirmed := playerControlsUITestSnapshot(28)
 	confirmed.Data.Power = kefw2.SpeakerStatusOn
 	confirmed.Data.Playback.Track = &trackStatus{Title: "Current track", Artist: "Artist", Album: "Album"}
 	confirmed.Player.MediaRoles.Title = "Transport"
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.controls = newPlayerControlsUI()
 	m.ui.controls.active = &playerControlsUISession{generation: m.generation}
 	m.ui.controls.state = playerControlsUIState{ready: true, confirmed: &confirmed, volume: 28, volumeKnown: true}
@@ -1064,63 +1089,61 @@ func TestPlayerCompactDockShowsConfirmedPowerTrackAndProgress(t *testing.T) {
 }
 
 func TestPlayerBottomPanesSeparatePlaybackAndVolume(t *testing.T) {
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		for _, size := range [][2]int{{60, 18}, {80, 24}, {140, 40}} {
-			t.Run(fmt.Sprintf("%s/%dx%d", layout, size[0], size[1]), func(t *testing.T) {
-				m := newPlayerModel(context.Background(), layout, playerSelection{}, nil)
-				m.generation = 7
-				confirmed := playerControlsUITestSnapshot(28)
-				confirmed.Data.Playback.Track = &trackStatus{Title: "Current track", Artist: "Artist", Album: "Album"}
-				m.snapshot = &confirmed
-				maximum := 70
-				m.ui = newPlayerLayoutUI(layout, filepath.Join(t.TempDir(), "kefw2.yaml"))
-				m.ui.controls = newPlayerControlsUI()
-				m.ui.controls.active = &playerControlsUISession{generation: 7}
-				m.ui.controls.state = playerControlsUIState{
-					ready: true, epoch: 42, confirmed: &confirmed, volume: 28, volumeKnown: true,
-					mutedKnown: true, maximum: &maximum,
+	for _, size := range [][2]int{{60, 18}, {80, 24}, {140, 40}} {
+		t.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(t *testing.T) {
+			m := newPlayerModel(context.Background(), playerSelection{}, nil)
+			m.generation = 7
+			confirmed := playerControlsUITestSnapshot(28)
+			confirmed.Data.Playback.Track = &trackStatus{Title: "Current track", Artist: "Artist", Album: "Album"}
+			m.snapshot = &confirmed
+			maximum := 70
+			m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
+			m.ui.controls = newPlayerControlsUI()
+			m.ui.controls.active = &playerControlsUISession{generation: 7}
+			m.ui.controls.state = playerControlsUIState{
+				ready: true, epoch: 42, confirmed: &confirmed, volume: 28, volumeKnown: true,
+				mutedKnown: true, maximum: &maximum,
+			}
+			m.addExtension(m.ui.extension())
+			m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+			view := m.View()
+			now, nowOK := m.ui.root.Frame().Rect("now-playing-pane")
+			volume, volumeOK := m.ui.root.Frame().Rect("volume-pane")
+			if !nowOK || !volumeOK || now.Max.X > volume.Min.X || now.Min.Y != volume.Min.Y ||
+				now.Max.Y != volume.Max.Y || now.Dy() < 6 {
+				t.Fatalf("bottom panes are not distinct side-by-side frames: now=%v volume=%v", now, volume)
+			}
+			for _, test := range []struct {
+				id   string
+				pane string
+			}{
+				{"title-now-playing", "now"}, {"previous", "now"}, {"play-pause", "now"},
+				{"transport-next", "now"}, {"seek-back", "now"}, {"seek-next", "now"},
+				{"title-volume", "volume"}, {"volume", "volume"}, {"mute", "volume"},
+			} {
+				rect, ok := m.ui.root.Frame().Rect(test.id)
+				parent := now
+				if test.pane == "volume" {
+					parent = volume
 				}
-				m.addExtension(m.ui.extension())
-				m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
-				view := m.View()
-				now, nowOK := m.ui.root.Frame().Rect("now-playing-pane")
-				volume, volumeOK := m.ui.root.Frame().Rect("volume-pane")
-				if !nowOK || !volumeOK || now.Max.X > volume.Min.X || now.Min.Y != volume.Min.Y ||
-					now.Max.Y != volume.Max.Y || now.Dy() < 6 {
-					t.Fatalf("bottom panes are not distinct side-by-side frames: now=%v volume=%v", now, volume)
+				if !ok || rect.Dx() == 0 || rect.Dy() == 0 || !rect.In(parent) {
+					t.Errorf("%s is not fully visible in %s pane: %v", test.id, test.pane, rect)
 				}
-				for _, test := range []struct {
-					id   string
-					pane string
-				}{
-					{"title-now-playing", "now"}, {"previous", "now"}, {"play-pause", "now"},
-					{"transport-next", "now"}, {"seek-back", "now"}, {"seek-next", "now"},
-					{"title-volume", "volume"}, {"volume", "volume"}, {"mute", "volume"},
-				} {
-					rect, ok := m.ui.root.Frame().Rect(test.id)
-					parent := now
-					if test.pane == "volume" {
-						parent = volume
-					}
-					if !ok || rect.Dx() == 0 || rect.Dy() == 0 || !rect.In(parent) {
-						t.Errorf("%s is not fully visible in %s pane: %v", test.id, test.pane, rect)
-					}
+			}
+			content := ansi.Strip(view.Content)
+			for _, label := range []string{"NOW PLAYING", "VOLUME", "Track: Current track", "VOL 28/70"} {
+				if !strings.Contains(content, label) {
+					t.Errorf("bottom panes omitted %q:\n%s", label, content)
 				}
-				content := ansi.Strip(view.Content)
-				for _, label := range []string{"NOW PLAYING", "VOLUME", "Track: Current track", "VOL 28/70"} {
-					if !strings.Contains(content, label) {
-						t.Errorf("bottom panes omitted %q:\n%s", label, content)
-					}
-				}
-			})
-		}
+			}
+		})
 	}
 }
 
 func TestPlayerBottomPaneFocusAndKeyboardVolume(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
 	m.generation = 7
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.controls = newPlayerControlsUI()
 	m.ui.controls.state = playerControlsUIState{ready: true, epoch: 42}
 	m.addExtension(m.ui.extension())
@@ -1173,14 +1196,14 @@ func TestPlayerBottomPaneFocusAndKeyboardVolume(t *testing.T) {
 }
 
 func TestPlayerBottomPanesDoNotShowPreviousSpeaker(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
 	m.generation = 8
 	current := playerControlsUITestSnapshot(16)
 	current.Data.Source = kefw2.SourceBluetooth
 	m.snapshot = &current
 	old := playerControlsUITestSnapshot(99)
 	old.Data.Muted = true
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.controls = newPlayerControlsUI()
 	m.ui.controls.active = &playerControlsUISession{generation: 7}
 	m.ui.controls.state = playerControlsUIState{
@@ -1196,12 +1219,12 @@ func TestPlayerBottomPanesDoNotShowPreviousSpeaker(t *testing.T) {
 }
 
 func TestPlayerBottomPanePrioritizesStaleStatus(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
 	snapshot := playerControlsUITestSnapshot(28)
 	snapshot.Data.Playback.Track = &trackStatus{Title: "Track", Artist: "Artist", Album: "Album"}
 	m.snapshot = &snapshot
 	m.readErr = errors.New("status unavailable")
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.controls = newPlayerControlsUI()
 	m.addExtension(m.ui.extension())
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 18})
@@ -1212,8 +1235,8 @@ func TestPlayerBottomPanePrioritizesStaleStatus(t *testing.T) {
 }
 
 func TestPlayerVolumePaneShowsFailuresAndActions(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.controls = newPlayerControlsUI()
 	m.ui.controls.state = playerControlsUIState{
 		epoch: 42, volumeErr: errors.New("volume failed"), volumeCanRetry: true, maximumErr: errors.New("maximum failed"),
@@ -1268,8 +1291,8 @@ func TestPlayerVolumePaneShowsFailuresAndActions(t *testing.T) {
 }
 
 func TestPlayerEventDisconnectWarningIsVisibleAndSanitized(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.controls = newPlayerControlsUI()
 	m.addExtension(m.ui.extension())
 	position, duration := 10, 100
@@ -1290,8 +1313,8 @@ func TestPlayerEventDisconnectWarningIsVisibleAndSanitized(t *testing.T) {
 }
 
 func TestPlayerVolumeIsUnknownUntilRead(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.controls = newPlayerControlsUI()
 	m.addExtension(m.ui.extension())
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
@@ -1305,8 +1328,8 @@ func TestPlayerVolumeIsUnknownUntilRead(t *testing.T) {
 }
 
 func TestPlayerVolumeSliderUsesConfirmedValueWhenMaximumIsUnknown(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.controls = newPlayerControlsUI()
 	m.ui.controls.state = playerControlsUIState{volume: 30, volumeKnown: true}
 	m.addExtension(m.ui.extension())
@@ -1320,8 +1343,8 @@ func TestPlayerVolumeSliderUsesConfirmedValueWhenMaximumIsUnknown(t *testing.T) 
 func TestPlayerSanitizesSpeakerAndMediaText(t *testing.T) {
 	const unsafe = "Name\x1b]8;;https://example.invalid/untrusted\x1b\\link\x1b]8;;\x1b\\\nnext"
 	target := playerSpeaker{Name: unsafe, IPAddress: "127.0.0.1"}
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{selected: &target}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{selected: &target}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.controls = newPlayerControlsUI()
 	m.ui.discovery = newPlayerDiscoveryUI()
 	m.ui.discovery.state.page.items = []kefw2.ContentItem{{Title: unsafe}}
@@ -1339,9 +1362,9 @@ func TestPlayerSanitizesSpeakerAndMediaText(t *testing.T) {
 }
 
 func TestPlayerVolumeSliderUsesVisibleTrackAndFlushesRelease(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
 	m.generation = 12
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.controls = newPlayerControlsUI()
 	maximum := 70
 	m.ui.controls.state = playerControlsUIState{ready: true, epoch: 42, volume: 20, volumeKnown: true, maximum: &maximum}
@@ -1376,8 +1399,8 @@ func TestPlayerVolumeSliderUsesVisibleTrackAndFlushesRelease(t *testing.T) {
 }
 
 func TestPlayerSplitterResizesAdjacentPanes(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.addExtension(m.ui.extension())
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	view := m.View()
@@ -1406,13 +1429,13 @@ func TestPlayerSplitterResizesAdjacentPanes(t *testing.T) {
 }
 
 func TestPlayerFilteredChooserMouseSelectsExactSpeaker(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{
+	m := newPlayerModel(context.Background(), playerSelection{
 		choose: true, configured: []playerSpeaker{
 			{Name: "Twin", Model: "LS60", IPAddress: "10.0.0.1"},
 			{Name: "Twin", Model: "LSX", IPAddress: "10.0.0.2"},
 		},
 	}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.addExtension(m.ui.extension())
 	for _, r := range "10.0.0.2" {
 		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
@@ -1437,8 +1460,8 @@ func TestPlayerFilteredChooserMouseSelectsExactSpeaker(t *testing.T) {
 }
 
 func TestPlayerWidePaneMouseActionsRemainVisible(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.queue = newPlayerQueueUI()
 	m.ui.discovery = newPlayerDiscoveryUI()
 	m.addExtension(m.ui.extension())
@@ -1452,34 +1475,29 @@ func TestPlayerWidePaneMouseActionsRemainVisible(t *testing.T) {
 	}
 }
 
-func TestPlayerResetChangesOnlyActiveArrangement(t *testing.T) {
+func TestPlayerResetRestoresDefaultArrangement(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "player-layout.yaml")
-	desk, browser := playerDefaultArrangement(playerListeningDesk), playerDefaultArrangement(playerDiscoveryBrowser)
-	desk.Width[playerPaneSources] = 30
-	browser.Width[playerPaneDetails] = 50
-	if err := playerSaveLayouts(path, playerListeningDesk, desk, false); err != nil {
+	saved := playerTestArrangement(playerPaneDetails)
+	saved.Width[playerPaneSources] = 30
+	if err := playerSaveLayout(path, saved, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := playerSaveLayouts(path, playerDiscoveryBrowser, browser, false); err != nil {
-		t.Fatal(err)
-	}
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(dir, "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(dir, "kefw2.yaml"))
 	m.addExtension(m.ui.extension())
 	m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"})
 	m.Update(tea.KeyPressMsg{Code: 'R', Text: "R"})
-	file, err := playerReadLayouts(path)
-	if err != nil || !reflect.DeepEqual(file.Layouts[playerListeningDesk], playerDefaultArrangement(playerListeningDesk)) ||
-		!reflect.DeepEqual(file.Layouts[playerDiscoveryBrowser], browser) {
-		t.Fatalf("reset affected the wrong layout: %+v %v", file, err)
+	got, err := playerReadLayout(path)
+	if err != nil || !reflect.DeepEqual(got, playerDefaultArrangement()) {
+		t.Fatalf("reset did not restore the default arrangement: %+v %v", got, err)
 	}
 }
 
 func TestPlayerTitleDragDocksAndPersists(t *testing.T) {
 	dir := t.TempDir()
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(dir, "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(dir, "kefw2.yaml"))
 	m.addExtension(m.ui.extension())
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	view := m.View()
@@ -1500,17 +1518,18 @@ func TestPlayerTitleDragDocksAndPersists(t *testing.T) {
 	release := tea.MouseReleaseMsg{X: target.Min.X + 1, Y: target.Min.Y, Button: tea.MouseLeft}
 	m.View().OnMouse(release)
 	m.Update(release)
-	file, err := playerReadLayouts(filepath.Join(dir, "player-layout.yaml"))
-	if err != nil || file.Layouts[playerListeningDesk].Order[2] != playerPaneSources {
-		t.Fatalf("dock was not saved: %+v, %v", file, err)
+	saved, err := playerReadLayout(filepath.Join(dir, "player-layout.yaml"))
+	if err != nil || saved.Order[2] != playerPaneSources {
+		t.Fatalf("dock was not saved: %+v, %v", saved, err)
 	}
 }
 
 func TestPlayerTitleDragStaysAtTargetAcrossFrames(t *testing.T) {
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		t.Run(layout, func(t *testing.T) {
-			m := newPlayerModel(context.Background(), layout, playerSelection{}, nil)
-			m.ui = newPlayerLayoutUI(layout, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	for _, right := range playerTestRightPanes {
+		t.Run(right, func(t *testing.T) {
+			m := newPlayerModel(context.Background(), playerSelection{}, nil)
+			m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
+			m.ui.arrangement = playerTestArrangement(right)
 			m.addExtension(m.ui.extension())
 			m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
 			view := m.View()
@@ -1538,145 +1557,132 @@ func TestPlayerTitleDragStaysAtTargetAcrossFrames(t *testing.T) {
 }
 
 func TestPlayerBottomTitlesDragAndPersist(t *testing.T) {
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		t.Run(layout, func(t *testing.T) {
-			dir := t.TempDir()
-			m := newPlayerModel(context.Background(), layout, playerSelection{}, nil)
-			m.ui = newPlayerLayoutUI(layout, filepath.Join(dir, "kefw2.yaml"))
-			m.ui.controls = newPlayerControlsUI()
-			settle := playerLayoutTestClock(m)
-			m.addExtension(m.ui.extension())
-			m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
-			view := m.View()
-			source, _ := m.ui.root.Frame().Rect("title-now-playing")
-			target, _ := m.ui.root.Frame().Rect("title-volume")
-			press := tea.MouseClickMsg{X: source.Min.X + 1, Y: source.Min.Y, Button: tea.MouseLeft}
-			view.OnMouse(press)
-			m.Update(press)
-			for _, dx := range []int{1, 2, 3} {
-				motion := tea.MouseMotionMsg{X: target.Min.X + dx, Y: target.Min.Y, Button: tea.MouseLeft}
-				m.View().OnMouse(motion)
-				m.Update(motion)
-			}
-			release := tea.MouseReleaseMsg{X: target.Min.X + 3, Y: target.Min.Y, Button: tea.MouseLeft}
-			m.View().OnMouse(release)
-			m.Update(release)
-			settle()
-			now, _ := m.ui.root.Frame().Rect("now-playing-pane")
-			volume, _ := m.ui.root.Frame().Rect("volume-pane")
-			if volume.Min.X >= now.Min.X {
-				t.Fatal("bottom pane headers did not drag to reorder")
-			}
-			m.ui = newPlayerLayoutUI(layout, filepath.Join(dir, "kefw2.yaml"))
-			m.ui.controls = newPlayerControlsUI()
-			m.View()
-			now, _ = m.ui.root.Frame().Rect("now-playing-pane")
-			volume, _ = m.ui.root.Frame().Rect("volume-pane")
-			if volume.Min.X >= now.Min.X || m.ui.error != nil {
-				t.Fatalf("bottom pane order was not restored: %v", m.ui.error)
-			}
-		})
+	dir := t.TempDir()
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(dir, "kefw2.yaml"))
+	m.ui.controls = newPlayerControlsUI()
+	settle := playerLayoutTestClock(m)
+	m.addExtension(m.ui.extension())
+	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+	view := m.View()
+	source, _ := m.ui.root.Frame().Rect("title-now-playing")
+	target, _ := m.ui.root.Frame().Rect("title-volume")
+	press := tea.MouseClickMsg{X: source.Min.X + 1, Y: source.Min.Y, Button: tea.MouseLeft}
+	view.OnMouse(press)
+	m.Update(press)
+	for _, dx := range []int{1, 2, 3} {
+		motion := tea.MouseMotionMsg{X: target.Min.X + dx, Y: target.Min.Y, Button: tea.MouseLeft}
+		m.View().OnMouse(motion)
+		m.Update(motion)
+	}
+	release := tea.MouseReleaseMsg{X: target.Min.X + 3, Y: target.Min.Y, Button: tea.MouseLeft}
+	m.View().OnMouse(release)
+	m.Update(release)
+	settle()
+	now, _ := m.ui.root.Frame().Rect("now-playing-pane")
+	volume, _ := m.ui.root.Frame().Rect("volume-pane")
+	if volume.Min.X >= now.Min.X {
+		t.Fatal("bottom pane headers did not drag to reorder")
+	}
+	m.ui = newPlayerLayoutUI(filepath.Join(dir, "kefw2.yaml"))
+	m.ui.controls = newPlayerControlsUI()
+	m.View()
+	now, _ = m.ui.root.Frame().Rect("now-playing-pane")
+	volume, _ = m.ui.root.Frame().Rect("volume-pane")
+	if volume.Min.X >= now.Min.X || m.ui.error != nil {
+		t.Fatalf("bottom pane order was not restored: %v", m.ui.error)
 	}
 }
 
 func TestPlayerPaneDragCancellation(t *testing.T) {
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		for _, bottom := range []bool{false, true} {
-			for _, cancel := range []string{"return", "outside-row", "escape", "blur", "resize", "help", "lost-release"} {
-				t.Run(fmt.Sprintf("%s/bottom=%t/%s", layout, bottom, cancel), func(t *testing.T) {
-					m := newPlayerModel(context.Background(), layout, playerSelection{}, nil)
-					m.ui = newPlayerLayoutUI(layout, filepath.Join(t.TempDir(), "kefw2.yaml"))
-					m.ui.controls = newPlayerControlsUI()
-					m.addExtension(m.ui.extension())
-					m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
-					m.View()
-					before := playerCopyArrangement(m.ui.arrangement)
-					from, to, outside := "sources", m.ui.arrangement.Order[2], playerBottomVolume
-					if bottom {
-						from, to, outside = playerBottomNowPlaying, playerBottomVolume, "sources"
-					}
-					source, _ := m.ui.root.Frame().Rect("title-" + from)
-					target, _ := m.ui.root.Frame().Rect("title-" + to)
-					otherRow, _ := m.ui.root.Frame().Rect("title-" + outside)
-					m.ui.searchActive = true
-					m.ui.search.Focus()
-					playerLayoutDragTestMouse(t, m, tea.MouseClickMsg{X: source.Min.X + 1, Y: source.Min.Y, Button: tea.MouseLeft})
-					playerLayoutDragTestMouse(t, m, tea.MouseMotionMsg{X: target.Min.X + 1, Y: target.Min.Y, Button: tea.MouseLeft})
-					if reflect.DeepEqual(m.ui.preview, before) || m.ui.searchActive {
-						t.Fatal("drag did not preview a move or leave search mode")
-					}
-					drop := target.Min
-					switch cancel {
-					case "return":
-						drop = source.Min
-					case "outside-row":
-						drop = otherRow.Min
-					case "escape":
-						m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
-					case "blur":
-						m.Update(tea.BlurMsg{})
-					case "resize":
-						m.Update(tea.WindowSizeMsg{Width: 150, Height: 42})
-					case "help":
-						m.Update(tea.KeyPressMsg{Code: '?'})
-					case "lost-release":
-						playerLayoutDragTestMouse(t, m, tea.MouseMotionMsg{X: drop.X, Y: drop.Y, Button: tea.MouseNone})
-					}
-					playerLayoutDragTestMouse(t, m, tea.MouseReleaseMsg{X: drop.X + 1, Y: drop.Y, Button: tea.MouseLeft})
-					if !reflect.DeepEqual(m.ui.arrangement, before) || m.ui.drag != "" {
-						t.Fatalf("canceled drag changed arrangement: %+v", m.ui.arrangement)
-					}
-					if _, err := os.Stat(m.ui.path); !os.IsNotExist(err) {
-						t.Fatalf("canceled drag wrote the layout: %v", err)
-					}
-				})
-			}
+	for _, bottom := range []bool{false, true} {
+		for _, cancel := range []string{"return", "outside-row", "escape", "blur", "resize", "help", "lost-release"} {
+			t.Run(fmt.Sprintf("bottom=%t/%s", bottom, cancel), func(t *testing.T) {
+				m := newPlayerModel(context.Background(), playerSelection{}, nil)
+				m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
+				m.ui.controls = newPlayerControlsUI()
+				m.addExtension(m.ui.extension())
+				m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+				m.View()
+				before := playerCopyArrangement(m.ui.arrangement)
+				from, to, outside := "sources", m.ui.arrangement.Order[2], playerBottomVolume
+				if bottom {
+					from, to, outside = playerBottomNowPlaying, playerBottomVolume, "sources"
+				}
+				source, _ := m.ui.root.Frame().Rect("title-" + from)
+				target, _ := m.ui.root.Frame().Rect("title-" + to)
+				otherRow, _ := m.ui.root.Frame().Rect("title-" + outside)
+				m.ui.searchActive = true
+				m.ui.search.Focus()
+				playerLayoutDragTestMouse(t, m, tea.MouseClickMsg{X: source.Min.X + 1, Y: source.Min.Y, Button: tea.MouseLeft})
+				playerLayoutDragTestMouse(t, m, tea.MouseMotionMsg{X: target.Min.X + 1, Y: target.Min.Y, Button: tea.MouseLeft})
+				if reflect.DeepEqual(m.ui.preview, before) || m.ui.searchActive {
+					t.Fatal("drag did not preview a move or leave search mode")
+				}
+				drop := target.Min
+				switch cancel {
+				case "return":
+					drop = source.Min
+				case "outside-row":
+					drop = otherRow.Min
+				case "escape":
+					m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+				case "blur":
+					m.Update(tea.BlurMsg{})
+				case "resize":
+					m.Update(tea.WindowSizeMsg{Width: 150, Height: 42})
+				case "help":
+					m.Update(tea.KeyPressMsg{Code: '?'})
+				case "lost-release":
+					playerLayoutDragTestMouse(t, m, tea.MouseMotionMsg{X: drop.X, Y: drop.Y, Button: tea.MouseNone})
+				}
+				playerLayoutDragTestMouse(t, m, tea.MouseReleaseMsg{X: drop.X + 1, Y: drop.Y, Button: tea.MouseLeft})
+				if !reflect.DeepEqual(m.ui.arrangement, before) || m.ui.drag != "" {
+					t.Fatalf("canceled drag changed arrangement: %+v", m.ui.arrangement)
+				}
+				if _, err := os.Stat(m.ui.path); !os.IsNotExist(err) {
+					t.Fatalf("canceled drag wrote the layout: %v", err)
+				}
+			})
 		}
 	}
 }
 
 func TestPlayerPaneDragInResponsiveLayouts(t *testing.T) {
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		t.Run(layout, func(t *testing.T) {
-			m := newPlayerModel(context.Background(), layout, playerSelection{}, nil)
-			m.ui = newPlayerLayoutUI(layout, filepath.Join(t.TempDir(), "kefw2.yaml"))
-			settle := playerLayoutTestClock(m)
-			m.addExtension(m.ui.extension())
-			m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-			view := m.View()
-			if !view.ReportFocus || view.MouseMode != tea.MouseModeCellMotion {
-				t.Fatalf("view does not request drag and focus events: %+v", view)
-			}
-			from, to := playerPaneSources, playerPaneDiscover
-			if layout == playerDiscoveryBrowser {
-				from, to = playerPaneDiscover, playerPaneDetails
-			}
-			source, _ := m.ui.root.Frame().Rect("title-" + from)
-			target, _ := m.ui.root.Frame().Rect("title-" + to)
-			playerLayoutDragTestMouse(t, m, tea.MouseClickMsg{X: source.Min.X + 1, Y: source.Min.Y, Button: tea.MouseLeft})
-			for _, dx := range []int{1, 2, 3} {
-				playerLayoutDragTestMouse(t, m, tea.MouseMotionMsg{X: target.Min.X + dx, Y: target.Min.Y + 2, Button: tea.MouseLeft})
-			}
-			playerLayoutDragTestMouse(t, m, tea.MouseReleaseMsg{X: target.Min.X + 3, Y: target.Min.Y + 2, Button: tea.MouseLeft})
-			settle()
-			moved, _ := m.ui.root.Frame().Rect("title-" + from)
-			other, _ := m.ui.root.Frame().Rect("title-" + to)
-			if moved.Min.X <= other.Min.X {
-				t.Fatal("responsive layout ignored the reordered visible panes")
-			}
-			file, err := playerReadLayouts(m.ui.path)
-			if err != nil || !reflect.DeepEqual(file.Layouts[layout], m.ui.arrangement) {
-				t.Fatalf("responsive drag was not saved: %+v %v", file, err)
-			}
-		})
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
+	settle := playerLayoutTestClock(m)
+	m.addExtension(m.ui.extension())
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	view := m.View()
+	if !view.ReportFocus || view.MouseMode != tea.MouseModeCellMotion {
+		t.Fatalf("view does not request drag and focus events: %+v", view)
+	}
+	from, to := playerPaneSources, playerPaneDiscover
+	source, _ := m.ui.root.Frame().Rect("title-" + from)
+	target, _ := m.ui.root.Frame().Rect("title-" + to)
+	playerLayoutDragTestMouse(t, m, tea.MouseClickMsg{X: source.Min.X + 1, Y: source.Min.Y, Button: tea.MouseLeft})
+	for _, dx := range []int{1, 2, 3} {
+		playerLayoutDragTestMouse(t, m, tea.MouseMotionMsg{X: target.Min.X + dx, Y: target.Min.Y + 2, Button: tea.MouseLeft})
+	}
+	playerLayoutDragTestMouse(t, m, tea.MouseReleaseMsg{X: target.Min.X + 3, Y: target.Min.Y + 2, Button: tea.MouseLeft})
+	settle()
+	moved, _ := m.ui.root.Frame().Rect("title-" + from)
+	other, _ := m.ui.root.Frame().Rect("title-" + to)
+	if moved.Min.X <= other.Min.X {
+		t.Fatal("responsive layout ignored the reordered visible panes")
+	}
+	saved, err := playerReadLayout(m.ui.path)
+	if err != nil || !reflect.DeepEqual(saved, m.ui.arrangement) {
+		t.Fatalf("responsive drag was not saved: %+v %v", saved, err)
 	}
 }
 
 func TestPlayerResponsiveDeskReorderedAlternatePanesFillRow(t *testing.T) {
 	for _, pane := range []string{ModeQueue, playerPaneDetails} {
 		t.Run(pane, func(t *testing.T) {
-			m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-			m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+			m := newPlayerModel(context.Background(), playerSelection{}, nil)
+			m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 			m.addExtension(m.ui.extension())
 			m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 			m.ui.pane = pane
@@ -1693,15 +1699,16 @@ func TestPlayerResponsiveDeskReorderedAlternatePanesFillRow(t *testing.T) {
 }
 
 func TestPlayerAlternatePaneTitlesDragUsingDockSlot(t *testing.T) {
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		t.Run(layout, func(t *testing.T) {
-			m := newPlayerModel(context.Background(), layout, playerSelection{}, nil)
-			m.ui = newPlayerLayoutUI(layout, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	for _, right := range playerTestRightPanes {
+		t.Run(right, func(t *testing.T) {
+			m := newPlayerModel(context.Background(), playerSelection{}, nil)
+			m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
+			m.ui.arrangement = playerTestArrangement(right)
 			settle := playerLayoutTestClock(m)
 			m.addExtension(m.ui.extension())
 			m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 			pane := playerPaneDetails
-			if layout == playerDiscoveryBrowser {
+			if right == playerPaneDetails {
 				pane = ModeQueue
 			}
 			m.ui.pane = pane
@@ -1724,8 +1731,8 @@ func TestPlayerAlternatePaneTitlesDragUsingDockSlot(t *testing.T) {
 func TestPlayerPaneDropGlidesUnlessReducedMotion(t *testing.T) {
 	for _, reduced := range []bool{false, true} {
 		t.Run(fmt.Sprintf("reduced=%t", reduced), func(t *testing.T) {
-			m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-			m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+			m := newPlayerModel(context.Background(), playerSelection{}, nil)
+			m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 			now := time.Unix(1, 0)
 			m.ui.root = bloom.New(bloom.WithFocus(&m.ui.focus), bloom.WithClock(func() time.Time { return now }))
 			m.ui.reduced = reduced
@@ -1770,8 +1777,8 @@ func TestPlayerPaneDropGlidesUnlessReducedMotion(t *testing.T) {
 }
 
 func TestPlayerResponsiveDividerResizesVisibleNeighbors(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.addExtension(m.ui.extension())
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	m.ui.pane = ModeQueue
@@ -1810,55 +1817,28 @@ func playerLayoutDragTestMouse(t *testing.T, m *playerModel, msg tea.MouseMsg) {
 	}
 }
 
-func TestPlayerBottomOrderLegacyFilesAndKeyboardIsolation(t *testing.T) {
-	legacy := `version: 1
-layouts:
-  listening-desk:
-    order: [sources, discover, queue]
-    width: {sources: 18, discover: 42, queue: 32}
-  discovery-browser:
-    order: [sources, discover, details]
-    width: {sources: 18, discover: 38, details: 40}
+func TestPlayerBottomOrderDefaultsAndValidation(t *testing.T) {
+	withoutBottom := `version: 2
+layout:
+  order: [sources, discover, queue]
+  width: {sources: 18, discover: 42, queue: 32}
 `
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		t.Run(layout, func(t *testing.T) {
-			dir := t.TempDir()
-			path := filepath.Join(dir, "player-layout.yaml")
-			if err := os.WriteFile(path, []byte(legacy), 0600); err != nil {
-				t.Fatal(err)
-			}
-			m := newPlayerModel(context.Background(), layout, playerSelection{}, nil)
-			m.ui = newPlayerLayoutUI(layout, filepath.Join(dir, "kefw2.yaml"))
-			m.addExtension(m.ui.extension())
-			if m.ui.error != nil {
-				t.Fatal(m.ui.error)
-			}
-			for _, key := range []rune{'p', 'b'} {
-				m.Update(tea.KeyPressMsg{Code: key})
-			}
-			file, err := playerReadLayouts(path)
-			if err != nil || m.ui.menu {
-				t.Fatalf("keyboard swap failed: %v", err)
-			}
-			for _, name := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-				want := playerDefaultArrangement(name)
-				if name == layout {
-					want.BottomOrder[0], want.BottomOrder[1] = want.BottomOrder[1], want.BottomOrder[0]
-				}
-				if !reflect.DeepEqual(file.Layouts[name], want) {
-					t.Fatalf("swap changed the wrong arrangement: %+v", file)
-				}
-			}
-		})
+	path := filepath.Join(t.TempDir(), "player-layout.yaml")
+	if err := os.WriteFile(path, []byte(withoutBottom), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := playerReadLayout(path)
+	if err != nil || !reflect.DeepEqual(got, playerDefaultArrangement()) {
+		t.Fatalf("missing bottom order did not load the default: %+v %v", got, err)
 	}
 	for _, order := range []string{"[]", "[volume, volume]", "[volume, discover]", "[now-playing, volume, sources]"} {
 		t.Run(order, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "player-layout.yaml")
-			invalid := strings.Replace(legacy, "    order:", "    bottom_order: "+order+"\n    order:", 1)
+			invalid := strings.Replace(withoutBottom, "  order:", "  bottom_order: "+order+"\n  order:", 1)
 			if err := os.WriteFile(path, []byte(invalid), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := playerSaveLayouts(path, playerListeningDesk, playerDefaultArrangement(playerListeningDesk), false); err == nil {
+			if err := playerSaveLayout(path, playerDefaultArrangement(), false); err == nil {
 				t.Fatal("invalid bottom order was silently overwritten")
 			}
 			data, err := os.ReadFile(path)
@@ -1870,8 +1850,8 @@ layouts:
 }
 
 func TestPlayerUncertaintyNoticeSurvivesSessionReset(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.addExtension(m.ui.extension())
 	m.Update(playerNoticeMsg{target: playerSpeaker{Name: "Office", IPAddress: "10.0.0.2"}, action: "play"})
 	m.extensions[0].reset(m)
@@ -1887,10 +1867,10 @@ func TestPlayerUncertaintyNoticeSurvivesSessionReset(t *testing.T) {
 }
 
 func TestPlayerSpeakerChooserRestoresPriorFocus(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{
+	m := newPlayerModel(context.Background(), playerSelection{
 		configured: []playerSpeaker{{Name: "Living", IPAddress: "10.0.0.1"}},
 	}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.addExtension(m.ui.extension())
 	m.ui.focus.Set(playerPaneDiscover)
 	m.Update(tea.KeyPressMsg{Code: 'S', Text: "S"})
@@ -1912,9 +1892,9 @@ func TestPlayerSpeakerChooserRestoresPriorFocus(t *testing.T) {
 }
 
 func TestPlayerSearchTabsToServiceSelector(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerDiscoveryBrowser, playerSelection{}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
 	m.generation = 4
-	m.ui = newPlayerLayoutUI(playerDiscoveryBrowser, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.discovery = newPlayerDiscoveryUI()
 	m.ui.discovery.generation = 4
 	m.addExtension(m.ui.extension())
@@ -1951,52 +1931,50 @@ func TestPlayerQueuePodcastNameAndButtonSpacing(t *testing.T) {
 			MetaData: kefw2.MediaMetaData{ServiceID: "UPnP", Album: "Music album"},
 		}},
 	}
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		for _, recovery := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/recovery=%t", layout, recovery), func(t *testing.T) {
-				m := newPlayerModel(context.Background(), layout, playerSelection{}, nil)
-				m.ui = newPlayerLayoutUI(layout, filepath.Join(t.TempDir(), "kefw2.yaml"))
-				m.ui.queue = newPlayerQueueUI()
-				snapshot := &playerQueueSnapshot{rows: clonePlayerQueueItems(items)}
-				m.ui.queue.current = playerQueueUIState{Snapshot: snapshot, Ready: true, Uncertain: recovery}
-				m.ui.pane = ModeQueue
-				m.ui.focus.Set(ModeQueue)
-				m.addExtension(m.ui.extension())
-				m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
-				content := ansi.Strip(m.View().Content)
-				if !strings.Contains(content, "Show: Episode") {
-					t.Error("queue did not show the podcast name before the episode title")
+	for _, recovery := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recovery=%t", recovery), func(t *testing.T) {
+			m := newPlayerModel(context.Background(), playerSelection{}, nil)
+			m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
+			m.ui.queue = newPlayerQueueUI()
+			snapshot := &playerQueueSnapshot{rows: clonePlayerQueueItems(items)}
+			m.ui.queue.current = playerQueueUIState{Snapshot: snapshot, Ready: true, Uncertain: recovery}
+			m.ui.pane = ModeQueue
+			m.ui.focus.Set(ModeQueue)
+			m.addExtension(m.ui.extension())
+			m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+			content := ansi.Strip(m.View().Content)
+			if !strings.Contains(content, "Show: Episode") {
+				t.Error("queue did not show the podcast name before the episode title")
+			}
+			for _, unexpected := range []string{"Publisher:", "Music album:"} {
+				if strings.Contains(content, unexpected) {
+					t.Errorf("queue guessed a podcast name from %q", unexpected)
 				}
-				for _, unexpected := range []string{"Publisher:", "Music album:"} {
-					if strings.Contains(content, unexpected) {
-						t.Errorf("queue guessed a podcast name from %q", unexpected)
-					}
+			}
+			for _, title := range []string{"Unknown show", "Author only", "Music track"} {
+				if !strings.Contains(content, title) {
+					t.Errorf("queue lost an existing title: %s", title)
 				}
-				for _, title := range []string{"Unknown show", "Author only", "Music track"} {
-					if !strings.Contains(content, title) {
-						t.Errorf("queue lost an existing title: %s", title)
-					}
-				}
-				frame := m.ui.root.Frame()
-				controls, hasControls := frame.Rect("queue-controls")
-				spacer, hasSpacer := frame.Rect("queue-list-spacer")
-				first, hasFirst := frame.Rect("queue-row-0")
-				if !hasControls || !hasSpacer || !hasFirst || spacer.Dy() != 1 ||
-					spacer.Min.Y != controls.Max.Y || first.Min.Y != spacer.Max.Y {
-					t.Error("queue needs one blank row between the buttons and episodes")
-				}
-				if !reflect.DeepEqual(snapshot.rows, items) {
-					t.Error("queue formatting changed the underlying item metadata")
-				}
-			})
-		}
+			}
+			frame := m.ui.root.Frame()
+			controls, hasControls := frame.Rect("queue-controls")
+			spacer, hasSpacer := frame.Rect("queue-list-spacer")
+			first, hasFirst := frame.Rect("queue-row-0")
+			if !hasControls || !hasSpacer || !hasFirst || spacer.Dy() != 1 ||
+				spacer.Min.Y != controls.Max.Y || first.Min.Y != spacer.Max.Y {
+				t.Error("queue needs one blank row between the buttons and episodes")
+			}
+			if !reflect.DeepEqual(snapshot.rows, items) {
+				t.Error("queue formatting changed the underlying item metadata")
+			}
+		})
 	}
 }
 
 func TestPlayerQueueDragUsesDisplayedSnapshot(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
 	m.generation = 9
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.queue = newPlayerQueueUI()
 	snapshot := &playerQueueSnapshot{rows: []kefw2.ContentItem{{Title: "one"}, {Title: "two"}, {Title: "three"}}}
 	m.ui.queue.current = playerQueueUIState{Generation: 9, Snapshot: snapshot, Ready: true}
@@ -2025,25 +2003,11 @@ func TestPlayerQueueDragUsesDisplayedSnapshot(t *testing.T) {
 	}
 }
 
-func TestPlayerDiscoveryBrowserSearchAbovePanes(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerDiscoveryBrowser, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerDiscoveryBrowser, filepath.Join(t.TempDir(), "kefw2.yaml"))
-	m.ui.discovery = newPlayerDiscoveryUI()
-	m.addExtension(m.ui.extension())
-	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
-	m.View()
-	search, searchOK := m.ui.root.Frame().Rect("search")
-	pane, paneOK := m.ui.root.Frame().Rect("title-discover")
-	if !searchOK || !paneOK || search.Max.Y > pane.Min.Y {
-		t.Fatalf("search is not above the pane tree: search %v pane %v", search, pane)
-	}
-}
-
 func TestPlayerDiscoveryFailureVisibleAtCompactAndWideSizes(t *testing.T) {
 	for _, width := range []int{80, 160} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
-			m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-			m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+			m := newPlayerModel(context.Background(), playerSelection{}, nil)
+			m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 			m.ui.discovery = newPlayerDiscoveryUI()
 			m.ui.discovery.action = &playerDiscoveryActionStatus{
 				action: "play podcast", target: playerSpeaker{Name: strings.Repeat("Long name", 12)},
@@ -2068,8 +2032,8 @@ func TestPlayerDiscoveryFailureVisibleAtCompactAndWideSizes(t *testing.T) {
 }
 
 func TestPlayerDiscoveryOfflineDisablesWritesButAllowsFavoritesRead(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerDiscoveryBrowser, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerDiscoveryBrowser, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.discovery = newPlayerDiscoveryUI()
 	m.ui.discovery.selection = 0
 	m.ui.discovery.state.page.items = []kefw2.ContentItem{{Title: "Station", Type: kefw2.ContentTypeAudio}}
@@ -2114,8 +2078,8 @@ func TestPlayerDiscoveryOfflineDisablesWritesButAllowsFavoritesRead(t *testing.T
 }
 
 func TestPlayerQueueOfflineDisablesWritesAndKeepsReload(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.queue = newPlayerQueueUI()
 	m.ui.queue.current = playerQueueUIState{Snapshot: &playerQueueSnapshot{
 		rows: []kefw2.ContentItem{{Title: "Track"}},
@@ -2156,8 +2120,8 @@ func TestPlayerQueueOfflineDisablesWritesAndKeepsReload(t *testing.T) {
 }
 
 func TestPlayerQueueModeRequestsCaptureReadinessEpoch(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.queue = newPlayerQueueUI()
 	m.ui.queue.current = playerQueueUIState{Generation: 3, Ready: true, ReadyEpoch: 42, ModeKnown: true}
 	m.ui.pane, m.ui.zoom = ModeQueue, ModeQueue
@@ -2190,8 +2154,8 @@ func TestPlayerQueueModeRequestsCaptureReadinessEpoch(t *testing.T) {
 }
 
 func TestPlayerDiscoveryUPnPCapabilitiesAreVisible(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerDiscoveryBrowser, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerDiscoveryBrowser, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.discovery = newPlayerDiscoveryUI()
 	m.ui.discovery.service = playerDiscoveryUPnP
 	m.ui.zoom = playerPaneDiscover
@@ -2206,9 +2170,9 @@ func TestPlayerDiscoveryUPnPCapabilitiesAreVisible(t *testing.T) {
 }
 
 func TestPlayerDiscoveryUPnPDisablesUnsupportedActions(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerDiscoveryBrowser, playerSelection{}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
 	m.generation = 3
-	m.ui = newPlayerLayoutUI(playerDiscoveryBrowser, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.discovery = newPlayerDiscoveryUI()
 	m.ui.discovery.service, m.ui.discovery.generation = playerDiscoveryUPnP, 3
 	m.ui.discovery.hasTarget = true
@@ -2263,9 +2227,9 @@ func TestPlayerDiscoveryUPnPDisablesUnsupportedActions(t *testing.T) {
 func TestPlayerDiscoveryDoesNotOfferEnqueueWithoutPlayableSelection(t *testing.T) {
 	for _, service := range []playerDiscoveryService{playerDiscoveryRadio, playerDiscoveryPodcast} {
 		t.Run(string(service), func(t *testing.T) {
-			m := newPlayerModel(context.Background(), playerDiscoveryBrowser, playerSelection{}, nil)
+			m := newPlayerModel(context.Background(), playerSelection{}, nil)
 			m.generation = 3
-			m.ui = newPlayerLayoutUI(playerDiscoveryBrowser, filepath.Join(t.TempDir(), "kefw2.yaml"))
+			m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 			m.ui.discovery = newPlayerDiscoveryUI()
 			m.ui.discovery.service, m.ui.discovery.generation = service, 3
 			m.ui.discovery.selection = 0
@@ -2298,11 +2262,11 @@ func TestPlayerDiscoveryDoesNotOfferEnqueueWithoutPlayableSelection(t *testing.T
 	}
 }
 
-func playerPodcastLayoutTestModel(t *testing.T, layout string) *playerModel {
+func playerPodcastLayoutTestModel(t *testing.T) *playerModel {
 	t.Helper()
-	m := newPlayerModel(context.Background(), layout, playerSelection{}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
 	m.generation = 3
-	m.ui = newPlayerLayoutUI(layout, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.discovery = newPlayerDiscoveryUI()
 	ui := m.ui.discovery
 	ui.service, ui.generation = playerDiscoveryPodcast, m.generation
@@ -2326,23 +2290,19 @@ func playerPodcastLayoutTestModel(t *testing.T, layout string) *playerModel {
 }
 
 func TestPlayerDiscoveryPodcastTitleAndEpisodeSpacing(t *testing.T) {
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		t.Run(layout, func(t *testing.T) {
-			m := playerPodcastLayoutTestModel(t, layout)
-			content := ansi.Strip(m.View().Content)
-			if !strings.Contains(content, "Podcast: The podcast being browsed") {
-				t.Fatal("podcast title is not visible above the episodes")
-			}
-			frame := m.ui.root.Frame()
-			back, hasBack := frame.Rect("discovery-action-[b Back]")
-			spacer, hasSpacer := frame.Rect("discovery-list-spacer")
-			title, hasTitle := frame.Rect("discovery-location")
-			episode, hasEpisode := frame.Rect("discovery-row-0")
-			if !hasBack || !hasSpacer || !hasTitle || !hasEpisode || spacer.Dy() != 1 ||
-				spacer.Min.Y != back.Max.Y || title.Min.Y != spacer.Max.Y || episode.Min.Y != title.Max.Y {
-				t.Fatal("expected buttons, a blank row, the podcast title, then episodes")
-			}
-		})
+	m := playerPodcastLayoutTestModel(t)
+	content := ansi.Strip(m.View().Content)
+	if !strings.Contains(content, "Podcast: The podcast being browsed") {
+		t.Fatal("podcast title is not visible above the episodes")
+	}
+	frame := m.ui.root.Frame()
+	back, hasBack := frame.Rect("discovery-action-[b Back]")
+	spacer, hasSpacer := frame.Rect("discovery-list-spacer")
+	title, hasTitle := frame.Rect("discovery-location")
+	episode, hasEpisode := frame.Rect("discovery-row-0")
+	if !hasBack || !hasSpacer || !hasTitle || !hasEpisode || spacer.Dy() != 1 ||
+		spacer.Min.Y != back.Max.Y || title.Min.Y != spacer.Max.Y || episode.Min.Y != title.Max.Y {
+		t.Fatal("expected buttons, a blank row, the podcast title, then episodes")
 	}
 }
 
@@ -2350,7 +2310,7 @@ func TestPlayerDiscoveryPodcastActionsFromKeyboardMouseAndPalette(t *testing.T) 
 	for _, action := range []string{"enqueue", "back"} {
 		for _, input := range []string{"key", "backspace", "mouse", "palette"} {
 			t.Run(action+"/"+input, func(t *testing.T) {
-				m := playerPodcastLayoutTestModel(t, playerListeningDesk)
+				m := playerPodcastLayoutTestModel(t)
 				var command tea.Cmd
 				switch input {
 				case "key", "backspace":
@@ -2408,7 +2368,7 @@ func TestPlayerDiscoveryPodcastActionsFromKeyboardMouseAndPalette(t *testing.T) 
 }
 
 func TestPlayerDiscoveryPodcastShortcutsDoNotInterruptSearch(t *testing.T) {
-	m := playerPodcastLayoutTestModel(t, playerListeningDesk)
+	m := playerPodcastLayoutTestModel(t)
 	m.ui.searchActive = true
 	m.ui.search.Focus()
 	for _, key := range []tea.KeyPressMsg{
@@ -2427,9 +2387,9 @@ func TestPlayerDiscoveryPodcastShortcutsDoNotInterruptSearch(t *testing.T) {
 }
 
 func TestPlayerPlayableRadioContainerEnterRequestsPlay(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
 	m.generation = 3
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.discovery = newPlayerDiscoveryUI()
 	m.ui.discovery.generation = 3
 	m.ui.discovery.hasTarget = true
@@ -2460,9 +2420,9 @@ func TestPlayerPlayableRadioContainerEnterRequestsPlay(t *testing.T) {
 }
 
 func TestPlayerDiscoveryRetryTargetsFailedRequest(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
 	m.generation = 3
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.discovery = newPlayerDiscoveryUI()
 	m.ui.discovery.generation, m.ui.discovery.hasTarget = 3, true
 	m.ui.discovery.session = context.Background()
@@ -2485,28 +2445,48 @@ func TestPlayerDiscoveryRetryTargetsFailedRequest(t *testing.T) {
 	}
 }
 
-func TestPlayerDiscoveryQueueDockPersists(t *testing.T) {
+func TestPlayerRightPaneToggleBetweenQueueAndDetailsPersists(t *testing.T) {
 	dir := t.TempDir()
-	m := newPlayerModel(context.Background(), playerDiscoveryBrowser, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerDiscoveryBrowser, filepath.Join(dir, "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(dir, "kefw2.yaml"))
 	m.addExtension(m.ui.extension())
-	m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"})
-	m.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
-	if m.ui.pane != ModeQueue {
-		t.Fatal("queue did not become the docked pane")
+	width := m.ui.arrangement.Width[ModeQueue]
+	for _, want := range []string{playerPaneDetails, ModeQueue} {
+		m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"})
+		m.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
+		if m.ui.pane != want {
+			t.Fatalf("right pane did not switch to %s", want)
+		}
+		reloaded := newPlayerLayoutUI(filepath.Join(dir, "kefw2.yaml"))
+		if reloaded.error != nil || reloaded.arrangement.Order[2] != want || reloaded.arrangement.Width[want] != width {
+			t.Fatalf("right pane %s was not restored with its width: %+v, %v", want, reloaded.arrangement, reloaded.error)
+		}
 	}
-	reloaded := newPlayerLayoutUI(playerDiscoveryBrowser, filepath.Join(dir, "kefw2.yaml"))
-	if reloaded.error != nil || reloaded.arrangement.Order[2] != ModeQueue {
-		t.Fatalf("queue dock was not restored: %+v, %v", reloaded.arrangement, reloaded.error)
-	}
-	if reloaded.arrangement.Width[ModeQueue] != 40 {
-		t.Fatal("queue dock did not preserve inspector width")
+}
+
+func TestPlayerQueueKeyReturnsToDiscoverOnlyWhenDetailsIsDocked(t *testing.T) {
+	for _, right := range playerTestRightPanes {
+		t.Run(right, func(t *testing.T) {
+			m := newPlayerModel(context.Background(), playerSelection{}, nil)
+			m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
+			m.ui.arrangement = playerTestArrangement(right)
+			m.addExtension(m.ui.extension())
+			m.Update(tea.KeyPressMsg{Code: 'Q', Text: "Q"})
+			m.Update(tea.KeyPressMsg{Code: 'Q', Text: "Q"})
+			want := ModeQueue
+			if right == playerPaneDetails {
+				want = playerPaneDiscover
+			}
+			if m.ui.pane != want {
+				t.Fatalf("second Q focused %q, want %q", m.ui.pane, want)
+			}
+		})
 	}
 }
 
 func TestPlayerLayoutOperationsNeverDispatchSpeakerActions(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.addExtension(m.ui.extension())
 	mutations := 0
 	m.addExtension(playerExtension{update: func(_ *playerModel, msg tea.Msg) (tea.Cmd, bool) {
@@ -2535,10 +2515,10 @@ func TestPlayerLayoutOperationsNeverDispatchSpeakerActions(t *testing.T) {
 }
 
 func TestPlayerOpeningChooserCancelsActiveSplitterDrag(t *testing.T) {
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{
+	m := newPlayerModel(context.Background(), playerSelection{
 		configured: []playerSpeaker{{Name: "Living", IPAddress: "10.0.0.1"}},
 	}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.addExtension(m.ui.extension())
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	view := m.View()

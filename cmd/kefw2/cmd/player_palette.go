@@ -220,17 +220,15 @@ func (ui *playerLayoutUI) paletteCommands(m *playerModel) []playerPaletteCommand
 		ui.startMode(playerLayoutResize)
 	})
 	add("reset-layout", "Layout: reset saved arrangement", "p then R", true, "", func() {
-		ui.arrangement = playerDefaultArrangement(ui.layout)
+		ui.arrangement = playerDefaultArrangement()
 		ui.save(true)
 	})
 	add("swap-bottom", "Layout: swap Now Playing and Volume", "p then b", true, "", ui.swapBottomPanes)
-	if ui.layout == playerDiscoveryBrowser {
-		add("dock-queue", "Layout: dock or undock queue", "p then d", true, "", func() {
-			ui.setFullNowPlaying(false)
-			ui.toggleQueueDock()
-			ui.focus.Set(ui.pane)
-		})
-	}
+	add("dock-queue", "Layout: show queue or details in the right pane", "p then d", true, "", func() {
+		ui.setFullNowPlaying(false)
+		ui.toggleQueueDock()
+		ui.focus.Set(ui.pane)
+	})
 	add("motion", "Settings: toggle reduced motion", "Settings > Enter", true, "", func() { ui.reduced = !ui.reduced })
 	if ui.discovery != nil {
 		p := ui.discovery.presentation()

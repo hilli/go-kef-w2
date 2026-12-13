@@ -119,39 +119,37 @@ func TestStatusQueueLookupFailureIsReported(t *testing.T) {
 }
 
 func TestPlayerNowPlayingUsesQueueTitleWithoutEmptyFields(t *testing.T) {
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		for _, full := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/full=%t", layout, full), func(t *testing.T) {
-				m := newPlayerModel(context.Background(), layout, playerSelection{}, nil)
-				pd := statusQueueTestPlayback()
-				m.snapshot = &statusSnapshot{Player: pd, Data: statusResponse{Source: kefw2.SourceWiFi,
-					Playback: &playbackStatus{State: pd.State, Track: statusTrack(pd)}}}
-				m.ui = newPlayerLayoutUI(layout, filepath.Join(t.TempDir(), "kefw2.yaml"))
-				m.ui.queue = newPlayerQueueUI()
-				m.ui.queue.current = playerQueueUIState{Ready: true,
-					Snapshot: &playerQueueSnapshot{rows: statusQueueTestRows()}}
-				m.ui.fullNowPlaying = full
-				m.addExtension(m.ui.extension())
-				m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
-				view := ansi.Strip(m.View().Content)
-				for _, absent := range []string{"Forsvar1", "Artist:", "Album:"} {
-					if strings.Contains(view, absent) {
-						t.Errorf("Now Playing displayed %q", absent)
-					}
+	for _, full := range []bool{false, true} {
+		t.Run(fmt.Sprintf("full=%t", full), func(t *testing.T) {
+			m := newPlayerModel(context.Background(), playerSelection{}, nil)
+			pd := statusQueueTestPlayback()
+			m.snapshot = &statusSnapshot{Player: pd, Data: statusResponse{Source: kefw2.SourceWiFi,
+				Playback: &playbackStatus{State: pd.State, Track: statusTrack(pd)}}}
+			m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
+			m.ui.queue = newPlayerQueueUI()
+			m.ui.queue.current = playerQueueUIState{Ready: true,
+				Snapshot: &playerQueueSnapshot{rows: statusQueueTestRows()}}
+			m.ui.fullNowPlaying = full
+			m.addExtension(m.ui.extension())
+			m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+			view := ansi.Strip(m.View().Content)
+			for _, absent := range []string{"Forsvar1", "Artist:", "Album:"} {
+				if strings.Contains(view, absent) {
+					t.Errorf("Now Playing displayed %q", absent)
 				}
-				if !strings.Contains(view, "Track: Techtopia Update Forsvarsteknologi") {
-					t.Fatal("Now Playing did not use the descriptive queue title")
-				}
-				if m.snapshot.Data.Playback.Track.Title != "Forsvar1" {
-					t.Fatal("display enrichment mutated the confirmed control snapshot")
-				}
-				m.ui.queue.current.Generation++
-				status := strings.Join(m.ui.nowPlayingStatus(m), "\n")
-				if !strings.Contains(status, "Track: Forsvar1") {
-					t.Fatal("Now Playing used queue metadata from a different speaker generation")
-				}
-			})
-		}
+			}
+			if !strings.Contains(view, "Track: Techtopia Update Forsvarsteknologi") {
+				t.Fatal("Now Playing did not use the descriptive queue title")
+			}
+			if m.snapshot.Data.Playback.Track.Title != "Forsvar1" {
+				t.Fatal("display enrichment mutated the confirmed control snapshot")
+			}
+			m.ui.queue.current.Generation++
+			status := strings.Join(m.ui.nowPlayingStatus(m), "\n")
+			if !strings.Contains(status, "Track: Forsvar1") {
+				t.Fatal("Now Playing used queue metadata from a different speaker generation")
+			}
+		})
 	}
 }
 

@@ -37,7 +37,6 @@ const (
 type playerLayoutUI struct {
 	root                *bloom.Root
 	focus               bloom.Focus[string]
-	layout              string
 	path                string
 	width               int
 	arrangement         playerArrangement
@@ -114,10 +113,10 @@ func (ui *playerLayoutUI) pointerModal(m *playerModel) bool {
 		(ui.discovery != nil && ui.discovery.presentation().confirmation != nil)
 }
 
-func newPlayerLayoutUI(layout, configPath string) *playerLayoutUI {
+func newPlayerLayoutUI(configPath string) *playerLayoutUI {
 	ui := &playerLayoutUI{
-		layout: layout, path: filepath.Join(filepath.Dir(configPath), "player-layout.yaml"), width: 80,
-		arrangement: playerDefaultArrangement(layout), pane: playerPaneDiscover,
+		path: filepath.Join(filepath.Dir(configPath), "player-layout.yaml"), width: 80,
+		arrangement: playerDefaultArrangement(), pane: playerPaneDiscover,
 	}
 	ui.root = bloom.New(bloom.WithFocus(&ui.focus))
 	ui.search = textinput.New()
@@ -134,10 +133,10 @@ func newPlayerLayoutUI(layout, configPath string) *playerLayoutUI {
 	ui.paletteSearch.Placeholder = "Type a command…"
 	ui.paletteSearch.SetStyles(styles)
 	ui.focus.Set(playerPaneDiscover)
-	file, err := playerReadLayouts(ui.path)
+	arrangement, err := playerReadLayout(ui.path)
 	if err != nil {
 		ui.error, ui.invalid = err, true
-	} else if arrangement, ok := file.Layouts[layout]; ok {
+	} else {
 		ui.arrangement = playerCopyArrangement(arrangement)
 	}
 	return ui
@@ -259,7 +258,7 @@ func (ui *playerLayoutUI) save(resetInvalid bool) {
 	if ui.invalid && !resetInvalid {
 		return
 	}
-	if err := playerSaveLayouts(ui.path, ui.layout, ui.arrangement, resetInvalid); err != nil {
+	if err := playerSaveLayout(ui.path, ui.arrangement, resetInvalid); err != nil {
 		ui.error = fmt.Errorf("save layout: %w", err)
 		return
 	}
@@ -399,7 +398,7 @@ func (ui *playerLayoutUI) key(m *playerModel, key tea.KeyPressMsg) bool {
 			ui.menu = false
 			ui.focus.Pop()
 		case "R":
-			ui.arrangement = playerDefaultArrangement(ui.layout)
+			ui.arrangement = playerDefaultArrangement()
 			ui.menu = false
 			ui.focus.Pop()
 			ui.save(true)
@@ -669,7 +668,7 @@ func (ui *playerLayoutUI) paneChoices() []string {
 }
 
 func (ui *playerLayoutUI) toggleQueue() {
-	if ui.layout == playerDiscoveryBrowser && ui.pane == ModeQueue {
+	if !ui.queueDocked() && ui.pane == ModeQueue {
 		ui.pane = playerPaneDiscover
 	} else {
 		ui.pane = ModeQueue
@@ -677,10 +676,13 @@ func (ui *playerLayoutUI) toggleQueue() {
 	ui.focus.Set(ui.pane)
 }
 
+// queueDocked reports whether the right-hand pane shows the queue rather
+// than details.
+func (ui *playerLayoutUI) queueDocked() bool {
+	return slices.Contains(ui.arrangement.Order, ModeQueue)
+}
+
 func (ui *playerLayoutUI) toggleQueueDock() {
-	if ui.layout != playerDiscoveryBrowser {
-		return
-	}
 	from, to := playerPaneDetails, ModeQueue
 	if slices.Contains(ui.arrangement.Order, ModeQueue) {
 		from, to = ModeQueue, playerPaneDetails
@@ -984,11 +986,11 @@ func (ui *playerLayoutUI) adjust(delta int) {
 			delta = -delta
 			if neighbor >= 0 {
 				id := ui.preview.Order[neighbor]
-				ui.preview.Width[id] = max(playerPaneMinimum(ui.layout, id),
+				ui.preview.Width[id] = max(playerPaneMinimum(id),
 					min(ui.maximumPaneWidth(id), ui.preview.Width[id]+delta))
 			}
 		} else {
-			ui.preview.Width[ui.pane] = max(playerPaneMinimum(ui.layout, ui.pane),
+			ui.preview.Width[ui.pane] = max(playerPaneMinimum(ui.pane),
 				min(ui.maximumPaneWidth(ui.pane), ui.preview.Width[ui.pane]+delta))
 		}
 	}
@@ -1003,15 +1005,15 @@ func (ui *playerLayoutUI) maximumPaneWidth(pane string) int {
 				continue
 			}
 			if other == playerPaneDiscover {
-				available -= playerPaneMinimum(ui.layout, other)
+				available -= playerPaneMinimum(other)
 			} else {
 				available -= ui.preview.Width[other]
 			}
 		}
 	} else if ui.width >= 90 {
-		available -= 1 + playerPaneMinimum(ui.layout, playerPaneDiscover)
+		available -= 1 + playerPaneMinimum(playerPaneDiscover)
 	}
-	return max(playerPaneMinimum(ui.layout, pane), min(1000, available))
+	return max(playerPaneMinimum(pane), min(1000, available))
 }
 
 func (ui *playerLayoutUI) arrangementView() playerArrangement {
@@ -1178,13 +1180,13 @@ func (ui *playerLayoutUI) divider(m *playerModel, pane, right string) bloom.Chil
 			return nil
 		}
 		right := ui.dragRightPane
-		delta := max(playerPaneMinimum(ui.layout, pane)-ui.dragLeftWidth,
-			min(ui.dragRightWidth-playerPaneMinimum(ui.layout, right), e.Screen.X-ui.dragStart))
+		delta := max(playerPaneMinimum(pane)-ui.dragLeftWidth,
+			min(ui.dragRightWidth-playerPaneMinimum(right), e.Screen.X-ui.dragStart))
 		if pane != playerPaneDiscover {
-			ui.preview.Width[pane] = max(playerPaneMinimum(ui.layout, pane), min(1000, ui.dragBase.Width[pane]+delta))
+			ui.preview.Width[pane] = max(playerPaneMinimum(pane), min(1000, ui.dragBase.Width[pane]+delta))
 		}
 		if right != playerPaneDiscover {
-			ui.preview.Width[right] = max(playerPaneMinimum(ui.layout, right), min(1000, ui.dragBase.Width[right]-delta))
+			ui.preview.Width[right] = max(playerPaneMinimum(right), min(1000, ui.dragBase.Width[right]-delta))
 		}
 		if e.Done {
 			if _, ok := e.Msg.(tea.MouseReleaseMsg); !ok {

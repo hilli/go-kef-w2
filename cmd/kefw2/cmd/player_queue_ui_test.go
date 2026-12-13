@@ -30,7 +30,7 @@ type playerQueueUIHarness struct {
 func newPlayerQueueUIHarness(t *testing.T, clients map[string]*playerQueueFake) *playerQueueUIHarness {
 	t.Helper()
 	factory := &fakePlayerFactory{autoFinish: true}
-	model := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, factory.newSession)
+	model := newPlayerModel(context.Background(), playerSelection{}, factory.newSession)
 	ui := newPlayerQueueUI()
 	if clients != nil {
 		ui.makeClient = func(_ context.Context, target playerSpeaker) playerQueueClient {

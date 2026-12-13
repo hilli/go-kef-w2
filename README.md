@@ -324,20 +324,18 @@ is available.
 ### Interactive player
 
 The player controls one speaker at a time in a terminal, with keyboard and
-mouse support. Listening Desk is the default layout; Discovery Browser gives
-more space to search. Both layouts share the same controls and capabilities.
+mouse support. Sources, Discover and the queue sit side by side above Now
+Playing and Volume; the right-hand pane can show track details instead.
 For scriptable live status, see [Live status](#live-status); the player itself
 has no JSON interface.
 
 ```shell
 kefw2 player
-kefw2 player --layout listening-desk
-kefw2 --speaker "Living Room" player --layout discovery-browser
+kefw2 --speaker "Living Room" player
 ```
 
-`--layout` accepts `listening-desk` or `discovery-browser`. Omitting it always
-starts Listening Desk, even after using Discovery Browser. Pane arrangements
-are saved separately for each layout. Launching the player does not change the
+The pane arrangement is saved in `player-layout.yaml` next to the
+configuration file. Launching the player does not change the
 speaker's input or playback.
 
 At startup, `--speaker NAME_OR_IP` takes precedence over `KEFW2_SPEAKER` or
@@ -382,7 +380,7 @@ and Ghostty; in other Kitty-capable terminals, such as Rex, pass
 Click a pane title or use Tab to focus its controls.
 
 Press `n` or click **[n Full]** in Now Playing for full-screen cover art and
-track details in either layout. Playback and volume shortcuts still work.
+track details. Playback and volume shortcuts still work.
 Press `n` or Esc to return to the previous layout and focus.
 
 Search stations or podcasts, open a series to browse episodes, or browse UPnP
@@ -438,7 +436,8 @@ returns to the previous discovery list. Opening a podcast skips a sole
 `r` retries an offered
 failed discovery read, not a playback, favorite or enqueue action.
 
-In Discovery Browser, `Q` also returns from the queue to discovery. With queue
+When details fill the right-hand pane, `Q` shows the queue there and pressing
+it again returns to discovery. With queue
 focus, Enter plays, Delete removes, `c` prompts to clear (`y` confirms), `h`
 toggles shuffle, and `t` cycles repeat. Use `r` to reload an uncertain queue
 and `a` to acknowledge it after reviewing the refreshed result. Moves check
@@ -472,23 +471,22 @@ triggers player shortcuts; playback and queue actions keep their existing
 readiness checks and confirmations.
 
 In the `p` pane menu, `m` moves, `r` resizes, `z` zooms, uppercase `R`
-resets the active layout, `b` swaps Now Playing and Volume, and `a` toggles
+resets the arrangement, `b` swaps Now Playing and Volume, and `a` toggles
 reduced motion (panes snap instead of gliding into place). Rounded frames and
 cyan titles indicate the active pane; keyboard focus highlights controls without
 moving their neighbors. Now Playing emphasizes the track, while warnings remain
 amber and dialogs dim the background. Use Left/Right, Enter
-and Esc to preview, commit or cancel changes. In Discovery Browser, `p` then
-`d` docks or undocks the queue in place
-of the inspector; the choice is saved with that layout. Reset
-preserves the other valid layout when only the active arrangement is invalid
-and the file's version and schema are supported. Resetting a malformed,
-unsupported or otherwise invalid file may discard other arrangements.
+and Esc to preview, commit or cancel changes. `p` then `d` switches the
+right-hand pane between the queue and details; the choice is saved. A malformed
+or unsupported layout file is left untouched until Reset replaces it. A layout
+file from an earlier preview with separate Listening Desk and Discovery
+Browser arrangements keeps the Listening Desk arrangement.
 
 With the mouse, click controls or rows, double-click a navigable container to
 open it or a station/episode to play. Drag a pane's `::` title grip over another
 visible pane in the same row to reorder; this also works for Now Playing and
 Volume. Dropped panes glide into place using Bloom layout animation. Drag upper-pane dividers to resize and queue-row grips to reorder.
-Layout changes are saved separately for each layout; Esc, losing terminal
+Layout changes are saved; Esc, losing terminal
 focus or dropping outside the row cancels a pane move. Collapsed single-pane
 rows cannot be reordered by dragging. Click or drag the volume slider,
 or use Left/Right while it has focus; `+` / `-` adjust by 1. Volume respects the

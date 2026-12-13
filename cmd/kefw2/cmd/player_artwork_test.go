@@ -24,12 +24,12 @@ import (
 	"github.com/hilli/go-kef-w2/kefw2"
 )
 
-func testPlayerArtworkModel(t *testing.T, layout string) *playerModel {
+func testPlayerArtworkModel(t *testing.T) *playerModel {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	model := newPlayerModel(ctx, layout, playerSelection{}, nil)
-	model.ui = newPlayerLayoutUI(layout, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	model := newPlayerModel(ctx, playerSelection{}, nil)
+	model.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	model.ui.reduced = true
 	model.addExtension(model.ui.extension())
 	model.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
@@ -59,7 +59,7 @@ func TestPlayerArtworkFetchChangesWithTrack(t *testing.T) {
 	}))
 	defer server.Close()
 
-	m := testPlayerArtworkModel(t, playerListeningDesk)
+	m := testPlayerArtworkModel(t)
 	first := testPlayerArtworkStatus(m, "First", server.URL)()
 	m.Update(first)
 	if view := m.View(); len(view.Images) != 1 || view.Images[0].Image.Bounds() != picture.Bounds() {
@@ -98,7 +98,7 @@ func TestPlayerArtworkSpeakerSwitchCancelsAndRejectsLateResult(t *testing.T) {
 		close(canceled)
 	}))
 	defer server.Close()
-	m := testPlayerArtworkModel(t, playerListeningDesk)
+	m := testPlayerArtworkModel(t)
 	factory := &fakePlayerFactory{autoFinish: true}
 	m.sessionMaker = factory.newSession
 	t.Cleanup(func() {
@@ -129,7 +129,7 @@ func TestPlayerArtworkSpeakerSwitchCancelsAndRejectsLateResult(t *testing.T) {
 func TestPlayerArtworkReportsFailureAndRetriesOnStatus(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
-	m := testPlayerArtworkModel(t, playerListeningDesk)
+	m := testPlayerArtworkModel(t)
 	m.Update(testPlayerArtworkStatus(m, "Track", server.URL)())
 	view := m.View()
 	if len(view.Images) != 0 || !strings.Contains(ansi.Strip(view.Content), "Cover art unavailable") {
@@ -145,104 +145,96 @@ func TestPlayerArtworkReportsFailureAndRetriesOnStatus(t *testing.T) {
 }
 
 func TestPlayerArtworkStaysInNowPlaying(t *testing.T) {
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		t.Run(layout, func(t *testing.T) {
-			m := testPlayerArtworkModel(t, layout)
-			m.ui.controls = newPlayerControlsUI()
-			m.snapshot = &statusSnapshot{Data: statusResponse{Source: kefw2.SourceWiFi, Power: kefw2.SpeakerStatusOn,
-				Playback: &playbackStatus{Track: &trackStatus{Title: "A track"}}}}
-			m.ui.artwork.image = image.NewRGBA(image.Rect(0, 0, 2, 2))
-			first := m.View()
-			if len(first.Images) != 1 {
-				t.Fatal("wide layout did not show cover art")
-			}
-			m.ui.swapBottomPanes()
-			view := m.View()
-			if len(view.Images) != 1 || view.Images[0].X <= first.Images[0].X {
-				t.Fatal("cover art did not follow Now Playing when the panes were swapped")
-			}
-			art := view.Images[0]
-			rect := image.Rect(art.X, art.Y, art.X+art.Width, art.Y+art.Height)
-			frame := m.ui.root.Frame()
-			now, _ := frame.Rect(playerBottomNowPlaying + "-pane")
-			metadata, _ := frame.Rect("transport")
-			control, _ := frame.Rect(playerFocusPlayPause)
-			title, _ := frame.Rect("title-" + playerBottomNowPlaying)
-			if !rect.In(now.Inset(1)) || rect.Overlaps(metadata) || rect.Overlaps(control) || rect.Overlaps(title) ||
-				!strings.Contains(ansi.Strip(view.Content), "Track: A track") {
-				t.Fatalf("artwork %v overlapped text or controls in Now Playing %v", rect, now)
-			}
-			m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
-			if len(m.View().Images) != 0 {
-				t.Fatal("cover art drew over a modal")
-			}
-			m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
-			if len(m.View().Images) != 1 {
-				t.Fatal("closing the modal did not restore cover art")
-			}
-			m.Update(tea.WindowSizeMsg{Width: 60, Height: 24})
-			view = m.View()
-			if len(view.Images) != 0 || !strings.Contains(ansi.Strip(view.Content), "Track: A track") {
-				t.Fatal("narrow display did not fall back to metadata")
-			}
-		})
+	m := testPlayerArtworkModel(t)
+	m.ui.controls = newPlayerControlsUI()
+	m.snapshot = &statusSnapshot{Data: statusResponse{Source: kefw2.SourceWiFi, Power: kefw2.SpeakerStatusOn,
+		Playback: &playbackStatus{Track: &trackStatus{Title: "A track"}}}}
+	m.ui.artwork.image = image.NewRGBA(image.Rect(0, 0, 2, 2))
+	first := m.View()
+	if len(first.Images) != 1 {
+		t.Fatal("wide layout did not show cover art")
+	}
+	m.ui.swapBottomPanes()
+	view := m.View()
+	if len(view.Images) != 1 || view.Images[0].X <= first.Images[0].X {
+		t.Fatal("cover art did not follow Now Playing when the panes were swapped")
+	}
+	art := view.Images[0]
+	rect := image.Rect(art.X, art.Y, art.X+art.Width, art.Y+art.Height)
+	frame := m.ui.root.Frame()
+	now, _ := frame.Rect(playerBottomNowPlaying + "-pane")
+	metadata, _ := frame.Rect("transport")
+	control, _ := frame.Rect(playerFocusPlayPause)
+	title, _ := frame.Rect("title-" + playerBottomNowPlaying)
+	if !rect.In(now.Inset(1)) || rect.Overlaps(metadata) || rect.Overlaps(control) || rect.Overlaps(title) ||
+		!strings.Contains(ansi.Strip(view.Content), "Track: A track") {
+		t.Fatalf("artwork %v overlapped text or controls in Now Playing %v", rect, now)
+	}
+	m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	if len(m.View().Images) != 0 {
+		t.Fatal("cover art drew over a modal")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if len(m.View().Images) != 1 {
+		t.Fatal("closing the modal did not restore cover art")
+	}
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 24})
+	view = m.View()
+	if len(view.Images) != 0 || !strings.Contains(ansi.Strip(view.Content), "Track: A track") {
+		t.Fatal("narrow display did not fall back to metadata")
 	}
 }
 
 func TestPlayerFullNowPlayingEnlargesArtworkAndRestoresLayout(t *testing.T) {
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		t.Run(layout, func(t *testing.T) {
-			m := testPlayerArtworkModel(t, layout)
-			m.ui.controls = newPlayerControlsUI()
-			testPlayerArtworkStatus(m, "A track", "")
-			picture := image.NewRGBA(image.Rect(0, 0, 2, 2))
-			m.ui.artwork.image = picture
-			m.ui.focus.Set(playerPaneDiscover)
-			m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
-			original := m.View()
-			if len(original.Images) != 1 {
-				t.Fatal("docked Now Playing has no artwork")
-			}
+	m := testPlayerArtworkModel(t)
+	m.ui.controls = newPlayerControlsUI()
+	testPlayerArtworkStatus(m, "A track", "")
+	picture := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	m.ui.artwork.image = picture
+	m.ui.focus.Set(playerPaneDiscover)
+	m.Update(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	original := m.View()
+	if len(original.Images) != 1 {
+		t.Fatal("docked Now Playing has no artwork")
+	}
 
-			toggle := tea.KeyPressMsg{Code: 'n', Text: "n"}
-			escape := tea.KeyPressMsg{Code: tea.KeyEsc}
-			m.Update(toggle)
-			full := m.View()
-			if len(full.Images) != 1 || full.Images[0].Image != picture ||
-				full.Images[0].Height <= original.Images[0].Height ||
-				full.Images[0].Width <= original.Images[0].Width {
-				t.Fatalf("full screen did not make room for the same cover: %v", full.Images)
-			}
-			content := ansi.Strip(full.Content)
-			for _, label := range []string{"Track: A track", "VOL 0", "n/Esc back"} {
-				if !strings.Contains(content, label) {
-					t.Fatalf("full screen missing %q:\n%s", label, content)
-				}
-			}
-			if _, ok := m.ui.root.Frame().Rect("pane-discover"); ok {
-				t.Fatal("Discover was still visible in full-screen Now Playing")
-			}
+	toggle := tea.KeyPressMsg{Code: 'n', Text: "n"}
+	escape := tea.KeyPressMsg{Code: tea.KeyEsc}
+	m.Update(toggle)
+	full := m.View()
+	if len(full.Images) != 1 || full.Images[0].Image != picture ||
+		full.Images[0].Height <= original.Images[0].Height ||
+		full.Images[0].Width <= original.Images[0].Width {
+		t.Fatalf("full screen did not make room for the same cover: %v", full.Images)
+	}
+	content := ansi.Strip(full.Content)
+	for _, label := range []string{"Track: A track", "VOL 0", "n/Esc back"} {
+		if !strings.Contains(content, label) {
+			t.Fatalf("full screen missing %q:\n%s", label, content)
+		}
+	}
+	if _, ok := m.ui.root.Frame().Rect("pane-discover"); ok {
+		t.Fatal("Discover was still visible in full-screen Now Playing")
+	}
 
-			m.Update(tea.WindowSizeMsg{Width: 48, Height: 20})
-			checkFullNowPlayingArtworkBounds(t, m)
-			m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
-			if len(m.View().Images) != 0 {
-				t.Fatal("full-screen artwork drew over Help")
-			}
-			m.Update(escape)
-			if len(m.View().Images) != 1 {
-				t.Fatal("closing Help did not return to full-screen artwork")
-			}
+	m.Update(tea.WindowSizeMsg{Width: 48, Height: 20})
+	checkFullNowPlayingArtworkBounds(t, m)
+	m.Update(tea.KeyPressMsg{Code: '?', Text: "?"})
+	if len(m.View().Images) != 0 {
+		t.Fatal("full-screen artwork drew over Help")
+	}
+	m.Update(escape)
+	if len(m.View().Images) != 1 {
+		t.Fatal("closing Help did not return to full-screen artwork")
+	}
 
-			m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-			m.Update(escape)
-			restored := m.View()
-			if restored.Content != original.Content || len(restored.Images) != 1 ||
-				restored.Images[0].Height != original.Images[0].Height ||
-				!m.ui.focus.Is(playerPaneDiscover) {
-				t.Fatal("Esc did not restore the zoomed layout and its focus")
-			}
-		})
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.Update(escape)
+	restored := m.View()
+	if restored.Content != original.Content || len(restored.Images) != 1 ||
+		restored.Images[0].Height != original.Images[0].Height ||
+		!m.ui.focus.Is(playerPaneDiscover) {
+		t.Fatal("Esc did not restore the zoomed layout and its focus")
 	}
 }
 
@@ -266,7 +258,7 @@ func checkFullNowPlayingArtworkBounds(t *testing.T, m *playerModel) {
 }
 
 func TestPlayerFullNowPlayingSupportsMouseAndKeyboardControlsWithoutArt(t *testing.T) {
-	m := testPlayerArtworkModel(t, playerListeningDesk)
+	m := testPlayerArtworkModel(t)
 	m.ui.controls = newPlayerControlsUI()
 	testPlayerArtworkStatus(m, "No artwork", "")
 	m.snapshot.Player.Controls.Previous = true
@@ -338,7 +330,7 @@ func TestPlayerArtworkRendersToTerminal(t *testing.T) {
 		{tea.ImageProtocolHalfBlocks, "▀"},
 	} {
 		t.Run(tt.protocol.String(), func(t *testing.T) {
-			m := testPlayerArtworkModel(t, playerListeningDesk)
+			m := testPlayerArtworkModel(t)
 			output := &watchTestOutput{writes: make(chan string, 64)}
 			program := tea.NewProgram(m, tea.WithInput(nil), tea.WithOutput(output), tea.WithWindowSize(100, 30),
 				tea.WithColorProfile(colorprofile.TrueColor), tea.WithImageProtocol(tt.protocol), tea.WithoutSignalHandler())

@@ -90,16 +90,16 @@ func (f *playerEQFake) SetEQSettings(ctx context.Context, values map[string]any)
 	return f.setErr
 }
 
-func playerEQTestModel(t *testing.T, layout string) (*playerModel, *playerEQFake) {
+func playerEQTestModel(t *testing.T) (*playerModel, *playerEQFake) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	target := playerSpeaker{Name: "Living", IPAddress: "speaker-a"}
-	m := newPlayerModel(ctx, layout, playerSelection{}, nil)
+	m := newPlayerModel(ctx, playerSelection{}, nil)
 	m.target, m.generation, m.connection = &target, 7, playerReady
 	m.session = &fakePlayerSession{ctx: ctx, stop: cancel}
 	m.mutations = newPlayerMutationGate()
 	m.snapshot = &statusSnapshot{Data: statusResponse{Source: kefw2.SourceWiFi, Power: kefw2.SpeakerStatusOn}}
-	m.ui = newPlayerLayoutUI(layout, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.eq = newPlayerEQUI()
 	fake := &playerEQFake{source: kefw2.SourceWiFi, rows: playerEQTestSettings()}
 	m.ui.eq.factory = func(got playerSpeaker) playerEQClient {
@@ -151,7 +151,7 @@ func playerEQTestKey(t *testing.T, m *playerModel, key tea.KeyPressMsg) {
 }
 
 func TestPlayerEQDraftUsesConstraintsAndCancelDoesNotWrite(t *testing.T) {
-	m, fake := playerEQTestModel(t, playerListeningDesk)
+	m, fake := playerEQTestModel(t)
 	playerEQTestOpen(t, m)
 	e := m.ui.eq
 	for range 30 {
@@ -188,7 +188,7 @@ func TestPlayerEQDraftUsesConstraintsAndCancelDoesNotWrite(t *testing.T) {
 }
 
 func TestPlayerEQApplyWritesOnlyDraftAndConfirms(t *testing.T) {
-	m, fake := playerEQTestModel(t, playerDiscoveryBrowser)
+	m, fake := playerEQTestModel(t)
 	playerEQTestOpen(t, m)
 	playerEQTestKey(t, m, tea.KeyPressMsg{Code: tea.KeyRight})
 	playerEQTestKey(t, m, tea.KeyPressMsg{Code: 'a', Text: "a"})
@@ -228,7 +228,7 @@ func TestPlayerEQReadOnlyAndMalformedControls(t *testing.T) {
 }
 
 func TestPlayerEQReloadAndSettingsEntry(t *testing.T) {
-	m, fake := playerEQTestModel(t, playerListeningDesk)
+	m, fake := playerEQTestModel(t)
 	m.ui.openSettings()
 	m.ui.activateSetting(m, 5)
 	playerEQTestPump(t, m, m.ui.takeOutbound())
@@ -260,7 +260,7 @@ func TestPlayerEQReloadAndSettingsEntry(t *testing.T) {
 func TestPlayerEQApplyFailureRequiresExplicitReload(t *testing.T) {
 	for _, mode := range []string{"external-change", "input-change", "partial-error", "unconfirmed"} {
 		t.Run(mode, func(t *testing.T) {
-			m, fake := playerEQTestModel(t, playerListeningDesk)
+			m, fake := playerEQTestModel(t)
 			playerEQTestOpen(t, m)
 			m.ui.eq.adjust(0, 1, nil)
 			switch mode {
@@ -292,7 +292,7 @@ func TestPlayerEQApplyFailureRequiresExplicitReload(t *testing.T) {
 func TestPlayerEQQueuedApplyIsCanceledOnStatusLoss(t *testing.T) {
 	for _, mode := range []string{"offline", "input", "event-stream"} {
 		t.Run(mode, func(t *testing.T) {
-			m, fake := playerEQTestModel(t, playerListeningDesk)
+			m, fake := playerEQTestModel(t)
 			playerEQTestOpen(t, m)
 			m.ui.eq.adjust(0, 1, nil)
 			ticket := m.mutations.reserve()
@@ -321,7 +321,7 @@ func TestPlayerEQQueuedApplyIsCanceledOnStatusLoss(t *testing.T) {
 }
 
 func TestPlayerEQClosedApplyKeepsNoticeOnCapturedSpeaker(t *testing.T) {
-	m, fake := playerEQTestModel(t, playerListeningDesk)
+	m, fake := playerEQTestModel(t)
 	playerEQTestOpen(t, m)
 	started := make(chan struct{})
 	fake.set = func(ctx context.Context) error { close(started); <-ctx.Done(); return ctx.Err() }
@@ -344,52 +344,48 @@ func TestPlayerEQClosedApplyKeepsNoticeOnCapturedSpeaker(t *testing.T) {
 }
 
 func TestPlayerEQModalMouseKeyboardAndCompactLayout(t *testing.T) {
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		t.Run(layout, func(t *testing.T) {
-			m, fake := playerEQTestModel(t, layout)
-			playerEQTestKey(t, m, tea.KeyPressMsg{Code: 'E', Text: "E"})
-			if !m.ui.eq.opened || m.ui.eq.err != nil {
-				t.Fatal("E did not open and load the equalizer")
+	m, fake := playerEQTestModel(t)
+	playerEQTestKey(t, m, tea.KeyPressMsg{Code: 'E', Text: "E"})
+	if !m.ui.eq.opened || m.ui.eq.err != nil {
+		t.Fatal("E did not open and load the equalizer")
+	}
+	for _, size := range [][2]int{{100, 30}, {60, 18}} {
+		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		view := m.View()
+		for _, id := range []string{"eq-apply", "eq-reload", "eq-cancel", "eq-plus-trebleAmount"} {
+			rect, ok := m.ui.root.Frame().Rect(id)
+			if !ok || rect.Dy() != 1 || rect.Min.Y < 0 || rect.Max.Y > size[1] {
+				t.Fatalf("EQ control %s clipped at %v", id, size)
 			}
-			for _, size := range [][2]int{{100, 30}, {60, 18}} {
-				m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
-				view := m.View()
-				for _, id := range []string{"eq-apply", "eq-reload", "eq-cancel", "eq-plus-trebleAmount"} {
-					rect, ok := m.ui.root.Frame().Rect(id)
-					if !ok || rect.Dy() != 1 || rect.Min.Y < 0 || rect.Max.Y > size[1] {
-						t.Fatalf("EQ control %s clipped at %v", id, size)
-					}
-				}
-				rect, _ := m.ui.root.Frame().Rect("eq-plus-trebleAmount")
-				press := tea.MouseClickMsg{X: rect.Min.X, Y: rect.Min.Y, Button: tea.MouseLeft}
-				release := tea.MouseReleaseMsg{X: rect.Min.X, Y: rect.Min.Y, Button: tea.MouseLeft}
-				playerEQTestPump(t, m, view.OnMouse(press))
-				m.Update(press)
-				playerEQTestPump(t, m, m.View().OnMouse(release))
-				m.Update(release)
-			}
-			if m.ui.eq.changes()["trebleAmount"] != .5 || len(fake.writes) != 0 {
-				t.Fatal("mouse adjustment did not remain a local stepped draft")
-			}
-			m.View()
-			slider, _ := m.ui.root.Frame().Rect("eq-slider-trebleAmount")
-			for _, message := range []tea.MouseMsg{
-				tea.MouseClickMsg{X: slider.Min.X, Y: slider.Min.Y, Button: tea.MouseLeft},
-				tea.MouseMotionMsg{X: slider.Max.X - 1, Y: slider.Min.Y, Button: tea.MouseLeft},
-				tea.MouseReleaseMsg{X: slider.Max.X - 1, Y: slider.Min.Y, Button: tea.MouseLeft},
-			} {
-				playerEQTestPump(t, m, m.View().OnMouse(message))
-				m.Update(message)
-			}
-			if m.ui.eq.changes()["trebleAmount"] != float64(3) || len(fake.writes) != 0 {
-				t.Fatal("dragging the EQ slider did not create a clamped local draft")
-			}
-			m.ui.closeEQ()
-			m.ui.activatePalette(m, "eq")
-			playerEQTestPump(t, m, m.ui.takeOutbound())
-			if !m.ui.eq.opened {
-				t.Fatal("command palette did not open EQ")
-			}
-		})
+		}
+		rect, _ := m.ui.root.Frame().Rect("eq-plus-trebleAmount")
+		press := tea.MouseClickMsg{X: rect.Min.X, Y: rect.Min.Y, Button: tea.MouseLeft}
+		release := tea.MouseReleaseMsg{X: rect.Min.X, Y: rect.Min.Y, Button: tea.MouseLeft}
+		playerEQTestPump(t, m, view.OnMouse(press))
+		m.Update(press)
+		playerEQTestPump(t, m, m.View().OnMouse(release))
+		m.Update(release)
+	}
+	if m.ui.eq.changes()["trebleAmount"] != .5 || len(fake.writes) != 0 {
+		t.Fatal("mouse adjustment did not remain a local stepped draft")
+	}
+	m.View()
+	slider, _ := m.ui.root.Frame().Rect("eq-slider-trebleAmount")
+	for _, message := range []tea.MouseMsg{
+		tea.MouseClickMsg{X: slider.Min.X, Y: slider.Min.Y, Button: tea.MouseLeft},
+		tea.MouseMotionMsg{X: slider.Max.X - 1, Y: slider.Min.Y, Button: tea.MouseLeft},
+		tea.MouseReleaseMsg{X: slider.Max.X - 1, Y: slider.Min.Y, Button: tea.MouseLeft},
+	} {
+		playerEQTestPump(t, m, m.View().OnMouse(message))
+		m.Update(message)
+	}
+	if m.ui.eq.changes()["trebleAmount"] != float64(3) || len(fake.writes) != 0 {
+		t.Fatal("dragging the EQ slider did not create a clamped local draft")
+	}
+	m.ui.closeEQ()
+	m.ui.activatePalette(m, "eq")
+	playerEQTestPump(t, m, m.ui.takeOutbound())
+	if !m.ui.eq.opened {
+		t.Fatal("command palette did not open EQ")
 	}
 }

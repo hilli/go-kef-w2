@@ -152,14 +152,13 @@ or file changes, success acknowledges the completed local operation.
 
 ```text
 kefw2 player
-kefw2 player --layout listening-desk
-kefw2 --speaker "Living Room" player --layout discovery-browser
+kefw2 --speaker "Living Room" player
 ```
 
 `player` requires a terminal and has no JSON interface; use the commands above
-or `status watch --json` for automation. `--layout` accepts only
-`listening-desk` and `discovery-browser`; omitting it always starts Listening
-Desk. Both layouts share controls, and save pane arrangements separately.
+or `status watch --json` for automation. Sources, Discover and the queue sit
+above Now Playing and Volume; the right-hand pane can show details instead.
+The pane arrangement is saved in `player-layout.yaml` beside the config file.
 Launching the player does not change the speaker's input or playback.
 
 The initial target is selected from `--speaker NAME_OR_IP`, then
@@ -186,7 +185,7 @@ When the track provides cover art and the terminal has room, Now Playing shows
 it using native terminal graphics or colored cells. `--image-protocol`
 (`auto`, `kitty`, `iterm2`, `sixel`, `halfblocks`; default `auto`) overrides
 detection, e.g. `kitty` for Kitty-capable terminals other than kitty/Ghostty.
-Press `n` or click **[n Full]** for full-screen Now Playing in either layout.
+Press `n` or click **[n Full]** for full-screen Now Playing.
 Artwork expands when available, and playback and volume shortcuts still work.
 Press `n` or Esc to restore the previous layout and focus. Volume contains the
 slider and mute control. Click a pane title or use Tab to focus its controls.
@@ -239,8 +238,8 @@ other choices. The show title remains visible above the episodes, including
 when paging. `r` retries an offered failed discovery read only, never a failed
 playback, favorite or enqueue action.
 
-`Q` focuses the queue; in Discovery Browser, press it again to return to
-discovery. `i` opens details. With queue focus, `Ctrl+k` / `Ctrl+j` reorder the
+`Q` focuses the queue; when details fill the right-hand pane, press it again
+to return to discovery. `i` opens details. With queue focus, `Ctrl+k` / `Ctrl+j` reorder the
 selected row, Enter plays, Delete removes, `c` prompts to clear (`y` confirms),
 `h` toggles shuffle, and `t` cycles repeat. Use `r` to reload an uncertain
 queue and `a` to acknowledge it after reviewing the refreshed result. Moves
@@ -263,7 +262,7 @@ speaker/input selection, UPnP library, pane arrangement, reduced motion and EQ.
 Existing `S`, `s`, `p` and UPnP `u`/`I`/`x` shortcuts remain available outside dialogs.
 
 Press uppercase `E`, choose Settings → Equalizer, or use the Equalizer command
-to edit EQ for the selected speaker's active input in either layout (including
+to edit EQ for the selected speaker's active input (including
 full-screen Now Playing). Controls cover treble, bass extension, balance, desk
 and wall compensation/levels, phase correction, and subwoofer output/gain,
 when reported by the speaker. Expert crossovers, calibration and profile IDs
@@ -290,14 +289,13 @@ confirmation dialogs still apply. Ctrl+k/Ctrl+j remain queue-reordering keys.
 
 `p` opens the pane menu (Move, Resize, Zoom, Reset); `z` toggles zoom on the
 focused pane. In the menu, `m` moves, `r` resizes, `z` zooms and uppercase `R`
-resets the active layout, `b` swaps Now Playing and Volume, and `a` toggles
+resets the arrangement, `b` swaps Now Playing and Volume, and `a` toggles
 reduced motion (panes snap instead of gliding into place). Use Left/Right and
 Enter to commit, Esc to cancel.
-In Discovery Browser, `p` then `d` docks/undocks the queue in place of the
-inspector; that choice is saved with the layout. Reset preserves the other
-valid layout when only the active arrangement is invalid and the file's
-version and schema are supported. Resetting a malformed, unsupported or
-otherwise invalid file may discard other arrangements.
+`p` then `d` switches the right-hand pane between the queue and details; the
+choice is saved. A malformed or unsupported layout file is left untouched until
+Reset replaces it; an older file with separate Listening Desk and Discovery
+Browser arrangements keeps the Listening Desk arrangement.
 
 Outside menus, Space toggles playback, `[` / `]` skip, `,` / `.` seek by 10
 seconds, `+` / `-` change volume by 1, and `m` toggles mute. Seek requires
@@ -310,7 +308,7 @@ retrying an uncertain action. Click controls, double-click a navigable
 container to open it or a station/episode to play. Drag a pane's leading `::`
 title grip over another visible pane in the same row to reorder, including
 Now Playing and Volume; dropped panes glide into place. These orders are
-saved separately for each layout.
+saved.
 Esc, losing terminal focus or dropping outside the row cancels a pane move;
 collapsed single-pane rows cannot be reordered by dragging. Drag upper-pane
 dividers to resize, queue-row grips to reorder or the volume slider to adjust.

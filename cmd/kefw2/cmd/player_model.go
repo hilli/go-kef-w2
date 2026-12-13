@@ -111,7 +111,6 @@ const (
 
 type playerModel struct {
 	ctx        context.Context
-	layout     string
 	speakers   []playerSpeaker
 	target     *playerSpeaker // Immutable until the next generation.
 	generation uint64
@@ -241,10 +240,10 @@ func (t *playerMutationTicket) release() {
 }
 
 func newPlayerModel(
-	ctx context.Context, layout string, selection playerSelection, factory playerSessionFactory,
+	ctx context.Context, selection playerSelection, factory playerSessionFactory,
 ) *playerModel {
 	model := &playerModel{
-		ctx: ctx, layout: layout, speakers: append([]playerSpeaker(nil), selection.configured...),
+		ctx: ctx, speakers: append([]playerSpeaker(nil), selection.configured...),
 		sessions: make(map[uint64]playerSession), sessionMaker: factory,
 		chooserOpen: selection.choose, width: 80, height: 24,
 	}

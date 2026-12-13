@@ -26,7 +26,7 @@ func (ui *playerLayoutUI) paneMenu() bloom.Child {
 		option("Resize (r)", func() { ui.startMode("resize") }),
 		option("Zoom (z)", func() { ui.zoomPane(); ui.menu = false; ui.focus.Pop() }),
 		option("Reset (R)", func() {
-			ui.arrangement = playerDefaultArrangement(ui.layout)
+			ui.arrangement = playerDefaultArrangement()
 			ui.menu = false
 			ui.focus.Pop()
 			ui.save(true)
@@ -34,14 +34,12 @@ func (ui *playerLayoutUI) paneMenu() bloom.Child {
 		option("Swap Now Playing / Volume (b)", ui.swapBottomPanes),
 		option(fmt.Sprintf("Reduced motion: %t (a)", ui.reduced), func() { ui.reduced = !ui.reduced }),
 	)
-	if ui.layout == playerDiscoveryBrowser {
-		children = append(children, option("Dock / undock queue (d)", func() {
-			ui.toggleQueueDock()
-			ui.menu = false
-			ui.focus.Pop()
-			ui.focus.Set(ui.pane)
-		}))
-	}
+	children = append(children, option("Right pane: queue / details (d)", func() {
+		ui.toggleQueueDock()
+		ui.menu = false
+		ui.focus.Pop()
+		ui.focus.Set(ui.pane)
+	}))
 
 	for i, pane := range choices {
 		name := pane

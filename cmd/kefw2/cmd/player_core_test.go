@@ -208,7 +208,7 @@ func TestPlayerMutationGateIsSessionScoped(t *testing.T) {
 		configured: []playerSpeaker{{IPAddress: "a"}, {IPAddress: "b"}},
 		selected:   &playerSpeaker{IPAddress: "a"},
 	}
-	model := newPlayerModel(context.Background(), playerListeningDesk, selection, factory.newSession)
+	model := newPlayerModel(context.Background(), selection, factory.newSession)
 	var gates []*playerMutationGate
 	model.addExtension(playerExtension{update: func(m *playerModel, msg tea.Msg) (tea.Cmd, bool) {
 		if _, ok := msg.(playerSessionStartedMsg); ok {
@@ -336,8 +336,6 @@ func TestPlayerCLIValidationAndCompletion(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"player"},
-		{"player", "--layout", playerListeningDesk},
-		{"player", "--layout", playerDiscoveryBrowser},
 		{"player", "--image-protocol", "kitty"},
 	} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
@@ -349,7 +347,7 @@ func TestPlayerCLIValidationAndCompletion(t *testing.T) {
 		})
 	}
 	// A malformed config and unreachable explicit target must not be touched
-	// before Cobra rejects the layout or positional arguments.
+	// before Cobra rejects the flags or positional arguments.
 	invalidConfig := filepath.Join(home, "invalid.yaml")
 	if err := os.WriteFile(invalidConfig, []byte("speakers: [\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -358,7 +356,6 @@ func TestPlayerCLIValidationAndCompletion(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--speaker", "127.0.0.1:1", "player", "--layout", "other"}, "invalid player layout"},
 		{[]string{"--speaker", "127.0.0.1:1", "player", "extra"}, "unknown command"},
 		{[]string{"--speaker", "127.0.0.1:1", "player", "--image-protocol", "png"}, "invalid image protocol"},
 	} {
@@ -366,13 +363,13 @@ func TestPlayerCLIValidationAndCompletion(t *testing.T) {
 		requireCLIFailure(t, stdout, stderr, err, tt.want)
 	}
 	for _, args := range [][]string{
-		{"--speaker", "127.0.0.1:1", "__complete", "player", "--layout", "disc"},
-		{"__complete", "player", "--speaker", "127.0.0.1:1", "--layout", "disc"},
+		{"--speaker", "127.0.0.1:1", "__complete", "player", "--image-protocol", "kit"},
+		{"__complete", "player", "--speaker", "127.0.0.1:1", "--image-protocol", "kit"},
 	} {
 		stdout, stderr, err := runCLI(t, home, config, args...)
-		if err != nil || !strings.Contains(stdout, playerDiscoveryBrowser) ||
+		if err != nil || !strings.Contains(stdout, "kitty") ||
 			strings.Contains(stdout+stderr, "connection") {
-			t.Fatalf("layout completion: %v stdout=%q stderr=%q", err, stdout, stderr)
+			t.Fatalf("image protocol completion: %v stdout=%q stderr=%q", err, stdout, stderr)
 		}
 	}
 	stdout, stderr, err := runCLI(t, home, config, "--speaker", "127.0.0.1:1", "__complete", "player", "")
@@ -383,7 +380,7 @@ func TestPlayerCLIValidationAndCompletion(t *testing.T) {
 		t.Fatal("player completion must not resolve a speaker")
 	}
 	stdout, stderr, err = runCLI(t, home, config, "player", "--help")
-	if err != nil || !strings.Contains(stdout, "--layout") {
+	if err != nil || !strings.Contains(stdout, "--image-protocol") {
 		t.Fatalf("help: %v stdout=%q stderr=%q", err, stdout, stderr)
 	}
 	stdout, stderr, err = runCLI(t, home, config, "player", "--json")
@@ -519,7 +516,7 @@ func testPlayerModel(t *testing.T, factory *fakePlayerFactory) *playerModel {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := newPlayerModel(context.Background(), playerListeningDesk, selection, factory.newSession)
+	model := newPlayerModel(context.Background(), selection, factory.newSession)
 	model.Init()
 	return model
 }
@@ -538,7 +535,7 @@ func TestPlayerInitialChooserDoesNotConnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	factory := &fakePlayerFactory{autoFinish: true}
-	model := newPlayerModel(context.Background(), playerDiscoveryBrowser, selection, factory.newSession)
+	model := newPlayerModel(context.Background(), selection, factory.newSession)
 	defer func() {
 		if err := model.shutdown(); err != nil {
 			t.Error(err)
@@ -575,7 +572,7 @@ func TestPlayerDirectTargetIsSessionOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	factory := &fakePlayerFactory{autoFinish: true}
-	model := newPlayerModel(context.Background(), playerListeningDesk, selection, factory.newSession)
+	model := newPlayerModel(context.Background(), selection, factory.newSession)
 	model.Init()
 	defer func() {
 		if err := model.shutdown(); err != nil {
@@ -767,7 +764,7 @@ func TestPlayerComposableExtensionLifecycle(t *testing.T) {
 		configured: []playerSpeaker{{IPAddress: "a"}, {IPAddress: "b"}},
 		selected:   &playerSpeaker{IPAddress: "a"},
 	}
-	model := newPlayerModel(context.Background(), playerListeningDesk, selection, factory.newSession)
+	model := newPlayerModel(context.Background(), selection, factory.newSession)
 	finished := make(chan struct{})
 	close(finished)
 	probe := &playerExtensionProbe{t: t, finished: finished}
@@ -1041,7 +1038,7 @@ func waitPlayerRefreshedResult(t *testing.T, model *playerModel, sequence uint64
 func TestPlayerStatusRefreshRealHTTPOrdersCoalescesAndCancels(t *testing.T) {
 	fixture, target := newPlayerRefreshHTTPFixture(t)
 	selection := playerSelection{selected: &target}
-	model := newPlayerModel(context.Background(), playerListeningDesk, selection, newPlayerSession)
+	model := newPlayerModel(context.Background(), selection, newPlayerSession)
 	var completed []playerStatusRefreshCompletedMsg
 	model.addExtension(playerExtension{update: func(_ *playerModel, msg tea.Msg) (tea.Cmd, bool) {
 		if result, ok := msg.(playerStatusRefreshCompletedMsg); ok {
@@ -1190,7 +1187,7 @@ func TestPlayerRealSessionsSwitchWithoutActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := newPlayerModel(context.Background(), playerListeningDesk, selection, newPlayerSession)
+	model := newPlayerModel(context.Background(), selection, newPlayerSession)
 	model.Init()
 	defer func() {
 		if err := model.shutdown(); err != nil {

@@ -90,7 +90,7 @@ func TestPlayerEQSpeakerHTTPIntegration(t *testing.T) {
 	f := &playerEQHTTPFixture{writes: make(map[string]map[string]any)}
 	server := httptest.NewServer(http.HandlerFunc(f.serveHTTP))
 	defer server.Close()
-	m, _ := playerEQTestModel(t, playerListeningDesk)
+	m, _ := playerEQTestModel(t)
 	m.ui.eq.factory = func(playerSpeaker) playerEQClient {
 		return &kefw2.KEFSpeaker{IPAddress: strings.TrimPrefix(server.URL, "http://")}
 	}

@@ -102,12 +102,10 @@ func (ui *playerLayoutUI) workspaceHeader(m *playerModel) []bloom.Child {
 			return ui.takeOutbound()
 		}))),
 	)
-	children := []bloom.Child{bloom.Fixed(1, headerRow)}
+	children := make([]bloom.Child, 0, 1+len(headerExtra))
+	children = append(children, bloom.Fixed(1, headerRow))
 	for _, line := range headerExtra {
 		children = append(children, bloom.Fixed(1, bloom.Text(line)))
-	}
-	if ui.layout == playerDiscoveryBrowser && ui.discovery != nil {
-		children = append(children, bloom.Fixed(1, ui.discoverySearch()))
 	}
 	return children
 }
@@ -392,31 +390,18 @@ func (ui *playerLayoutUI) panes(m *playerModel) bloom.Child {
 		return ui.framedPane(m, pane)
 	}
 	if m.width < 120 {
-		switch {
-		case ui.layout == playerListeningDesk:
-			pane := ui.pane
-			if pane != ModeQueue && pane != playerPaneDetails {
-				pane = playerPaneDiscover
-			}
-			main := ui.layoutPane(pane)
-			filtered := make([]string, 0, 2)
-			for _, id := range order {
-				if id == playerPaneSources || id == main {
-					filtered = append(filtered, id)
-				}
-			}
-			order = filtered
-		case ui.pane == playerPaneSources || ui.pane == ModeQueue:
-			return ui.framedPane(m, ui.pane)
-		default:
-			filtered := make([]string, 0, 2)
-			for _, id := range order {
-				if id != playerPaneSources {
-					filtered = append(filtered, id)
-				}
-			}
-			order = filtered
+		pane := ui.pane
+		if pane != ModeQueue && pane != playerPaneDetails {
+			pane = playerPaneDiscover
 		}
+		main := ui.layoutPane(pane)
+		filtered := make([]string, 0, 2)
+		for _, id := range order {
+			if id == playerPaneSources || id == main {
+				filtered = append(filtered, id)
+			}
+		}
+		order = filtered
 	}
 	var children []bloom.Child
 	for i, id := range order {
@@ -424,20 +409,16 @@ func (ui *playerLayoutUI) panes(m *playerModel) bloom.Child {
 			children = append(children, bloom.Fixed(1, ui.divider(m, order[i-1], id)))
 		}
 		visible := id
-		if ui.layout == playerDiscoveryBrowser && id == playerPaneDetails && ui.pane == ModeQueue {
+		// The right-hand pane temporarily shows whichever of queue or
+		// details is focused.
+		if id == playerPaneDetails && ui.pane == ModeQueue {
 			visible = ModeQueue
 		}
-		if ui.layout == playerDiscoveryBrowser && id == ModeQueue && ui.pane == playerPaneDetails {
-			visible = playerPaneDetails
-		}
-		if ui.layout == playerListeningDesk && id == ModeQueue && ui.pane == playerPaneDetails {
-			visible = playerPaneDetails
-		}
-		if m.width < 120 && ui.layout == playerDiscoveryBrowser && id == ModeQueue {
+		if id == ModeQueue && ui.pane == playerPaneDetails {
 			visible = playerPaneDetails
 		}
 		pane := ui.framedPane(m, visible)
-		if id == playerPaneDiscover || (m.width < 120 && ui.layout == playerListeningDesk && id != playerPaneSources) {
+		if id == playerPaneDiscover || (m.width < 120 && id != playerPaneSources) {
 			minimum := arrangement.Width[id]
 			if m.width < 120 {
 				minimum = 38

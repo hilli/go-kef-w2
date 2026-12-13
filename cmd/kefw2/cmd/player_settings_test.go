@@ -18,8 +18,8 @@ import (
 
 func playerDialogTestModel(t *testing.T) *playerModel {
 	t.Helper()
-	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.addExtension(m.ui.extension())
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	return m
@@ -127,7 +127,7 @@ func TestPlayerSettingsUPnPUsesExistingConfigurationAndIndexMessages(t *testing.
 	server := kefw2.ContentItem{Title: "Plex", Type: kefw2.ContentTypeContainer, Path: "upnp:/plex"}
 	lib := &playerUPnPTestLibrary{}
 	m, d := playerUPnPTestModel(t, lib, []kefw2.ContentItem{server})
-	m.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.discovery = d
 	m.addExtension(m.ui.extension())
 	m.ui.openSettings()

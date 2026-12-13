@@ -17,11 +17,6 @@ import (
 	"golang.org/x/term"
 )
 
-const (
-	playerListeningDesk    = "listening-desk"
-	playerDiscoveryBrowser = "discovery-browser"
-)
-
 var playerImageProtocols = map[string]tea.ImageProtocol{
 	"auto":       tea.ImageProtocolAuto,
 	"kitty":      tea.ImageProtocolKitty,
@@ -35,7 +30,7 @@ var playerImageProtocolNames = []string{"auto", "kitty", "iterm2", "sixel", "hal
 var playerCmd = &cobra.Command{
 	Use:   "player",
 	Short: "Open the interactive speaker player",
-	Long: `Open the interactive player with a Listening Desk or Discovery Browser layout.
+	Long: `Open the interactive player to browse, play and control one speaker.
 Use S to choose a configured speaker without changing the saved default.`,
 	Args:              validatePlayerArgs,
 	ValidArgsFunction: noFileCompletion,
@@ -44,8 +39,6 @@ Use S to choose a configured speaker without changing the saved default.`,
 
 func init() {
 	rootCmd.AddCommand(playerCmd)
-	playerCmd.Flags().String("layout", playerListeningDesk, "player layout: listening-desk or discovery-browser")
-	_ = playerCmd.RegisterFlagCompletionFunc("layout", completePlayerLayout)
 	playerCmd.Flags().String("image-protocol", "auto",
 		"cover art protocol: "+strings.Join(playerImageProtocolNames, ", "))
 	_ = playerCmd.RegisterFlagCompletionFunc("image-protocol", completePlayerImageProtocol)
@@ -54,13 +47,6 @@ func init() {
 func validatePlayerArgs(cmd *cobra.Command, args []string) error {
 	if err := cobra.NoArgs(cmd, args); err != nil {
 		return err
-	}
-	layout, err := cmd.Flags().GetString("layout")
-	if err != nil {
-		return err
-	}
-	if layout != playerListeningDesk && layout != playerDiscoveryBrowser {
-		return fmt.Errorf("invalid player layout %q; choose %s or %s", layout, playerListeningDesk, playerDiscoveryBrowser)
 	}
 	protocol, err := cmd.Flags().GetString("image-protocol")
 	if err != nil {
@@ -82,16 +68,6 @@ func completePlayerImageProtocol(_ *cobra.Command, _ []string, prefix string) ([
 	return matches, cobra.ShellCompDirectiveNoFileComp
 }
 
-func completePlayerLayout(_ *cobra.Command, _ []string, prefix string) ([]string, cobra.ShellCompDirective) {
-	var matches []string
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		if strings.HasPrefix(layout, prefix) {
-			matches = append(matches, layout)
-		}
-	}
-	return matches, cobra.ShellCompDirectiveNoFileComp
-}
-
 func runPlayer(cmd *cobra.Command, _ []string) error {
 	selection, err := initialPlayerSelection(
 		speakers, viper.GetString("defaultSpeaker"), currentSpeakerParam, viper.GetString("speaker"),
@@ -102,17 +78,13 @@ func runPlayer(cmd *cobra.Command, _ []string) error {
 	if !playerTerminal(cmd.InOrStdin()) || !playerTerminal(cmd.OutOrStdout()) {
 		return fmt.Errorf("player requires a terminal for both input and output")
 	}
-	layout, err := cmd.Flags().GetString("layout")
-	if err != nil {
-		return err
-	}
 	protocolName, err := cmd.Flags().GetString("image-protocol")
 	if err != nil {
 		return err
 	}
 	ctx, cancel := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	model := newPlayerModel(ctx, layout, selection, newPlayerSession)
+	model := newPlayerModel(ctx, selection, newPlayerSession)
 	configPath := cfgFile
 	if configPath == "" {
 		configPath = viper.ConfigFileUsed()
@@ -124,7 +96,7 @@ func runPlayer(cmd *cobra.Command, _ []string) error {
 		}
 		configPath = filepath.Join(configDir, "kefw2", "kefw2.yaml")
 	}
-	model.ui = newPlayerLayoutUI(layout, configPath)
+	model.ui = newPlayerLayoutUI(configPath)
 	if model.chooserOpen {
 		model.ui.focus.Push("speaker-chooser")
 	}

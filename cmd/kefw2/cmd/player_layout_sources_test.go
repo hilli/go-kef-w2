@@ -18,12 +18,12 @@ import (
 	"github.com/hilli/go-kef-w2/kefw2"
 )
 
-func playerSourcesTestModel(t *testing.T, layout string, width, height int) *playerModel {
+func playerSourcesTestModel(t *testing.T, width, height int) *playerModel {
 	t.Helper()
-	m := newPlayerModel(context.Background(), layout, playerSelection{}, nil)
+	m := newPlayerModel(context.Background(), playerSelection{}, nil)
 	m.generation = 7
 	m.snapshot = &statusSnapshot{Data: statusResponse{Source: kefw2.SourceWiFi}}
-	m.ui = newPlayerLayoutUI(layout, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.controls = newPlayerControlsUI()
 	m.ui.controls.state = playerControlsUIState{
 		ready: true, epoch: 42, supportedSources: playerControlsSourcesForModel("ls60"),
@@ -38,35 +38,31 @@ func playerSourcesTestModel(t *testing.T, layout string, width, height int) *pla
 }
 
 func TestPlayerSourcesNavigationContainsInputsServicesAndStandby(t *testing.T) {
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		t.Run(layout, func(t *testing.T) {
-			m := playerSourcesTestModel(t, layout, 160, 44)
-			content := ansi.Strip(m.View().Content)
-			for _, label := range []string{"Wi-Fi", "Bluetooth", "TV / HDMI", "Optical", "Coaxial", "Aux",
-				"Off / Standby", "BROWSE WI-FI", "Radio", "Podcasts", "UPnP library", "* Wi-Fi"} {
-				if !strings.Contains(content, label) {
-					t.Fatalf("source navigation omitted %q", label)
-				}
+	m := playerSourcesTestModel(t, 160, 44)
+	content := ansi.Strip(m.View().Content)
+	for _, label := range []string{"Wi-Fi", "Bluetooth", "TV / HDMI", "Optical", "Coaxial", "Aux",
+		"Off / Standby", "BROWSE WI-FI", "Radio", "Podcasts", "UPnP library", "* Wi-Fi"} {
+		if !strings.Contains(content, label) {
+			t.Fatalf("source navigation omitted %q", label)
+		}
+	}
+	rect, ok := m.ui.root.Frame().Rect("sources-list")
+	if !ok || rect.Dx() > 18 {
+		t.Fatalf("source list is not compact: %v", rect)
+	}
+	for index, item := range m.ui.sourceNavItems() {
+		m.ui.sourceNavIndex = index
+		_, command := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		messages := playerLayoutTestMessages(command)
+		if !item.enabled || item.source == kefw2.SourceWiFi {
+			if len(messages) != 0 {
+				t.Fatalf("disabled or current input dispatched: %#v", messages)
 			}
-			rect, ok := m.ui.root.Frame().Rect("sources-list")
-			if !ok || rect.Dx() > 18 {
-				t.Fatalf("source list is not compact: %v", rect)
-			}
-			for index, item := range m.ui.sourceNavItems() {
-				m.ui.sourceNavIndex = index
-				_, command := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-				messages := playerLayoutTestMessages(command)
-				if !item.enabled || item.source == kefw2.SourceWiFi {
-					if len(messages) != 0 {
-						t.Fatalf("disabled or current input dispatched: %#v", messages)
-					}
-				} else {
-					assertPlayerSourceNavActivation(t, messages, item, 7, 42)
-				}
-				m.ui.pane = playerPaneSources
-				m.ui.focus.Set(playerPaneSources)
-			}
-		})
+		} else {
+			assertPlayerSourceNavActivation(t, messages, item, 7, 42)
+		}
+		m.ui.pane = playerPaneSources
+		m.ui.focus.Set(playerPaneSources)
 	}
 }
 
@@ -93,70 +89,67 @@ func assertPlayerSourceNavActivation(t *testing.T, messages []tea.Msg, item play
 }
 
 func TestPlayerSourcesBrowseWiFiLoadsDiscover(t *testing.T) {
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		for _, service := range []playerDiscoveryService{playerDiscoveryRadio, playerDiscoveryPodcast, playerDiscoveryUPnP} {
-			for _, mouse := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%s/%s/mouse=%t", layout, service, mouse), func(t *testing.T) {
-					root := map[playerDiscoveryService]string{
-						playerDiscoveryRadio: "ui:/airableradios", playerDiscoveryPodcast: "airable:linkService_airable.feeds",
-						playerDiscoveryUPnP: "ui:/upnp",
-					}[service]
-					backend := &playerDiscoveryUITestBackend{
-						rows: func(_ context.Context, _ playerSpeaker, path string, from, to int) (*kefw2.RowsResponse, error) {
-							if path != root || from != 0 || to != playerDiscoveryDefaultPageSize-1 {
-								return nil, fmt.Errorf("unexpected browse: %s %d..%d", path, from, to)
-							}
-							return &kefw2.RowsResponse{RowsCount: 1, Rows: []kefw2.ContentItem{{
-								Title: "Browse menu content", Type: kefw2.ContentTypeContainer, Path: "opaque:/category",
-							}}}, nil
-						},
-					}
-					m := playerSourcesBrowseTestModel(t, backend, layout, service)
-					if mouse {
-						m.ui.searchActive = true
-						m.ui.search.SetValue("previous search")
-						m.ui.search.Focus()
-					}
-					m.View()
-					var command tea.Cmd
-					if mouse {
-						var ok bool
-						command, ok = m.ui.root.Click(fmt.Sprintf("source-nav-%d", m.ui.sourceNavIndex))
-						if !ok {
-							t.Fatal("browse entry is not clickable")
+	for _, service := range []playerDiscoveryService{playerDiscoveryRadio, playerDiscoveryPodcast, playerDiscoveryUPnP} {
+		for _, mouse := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/mouse=%t", service, mouse), func(t *testing.T) {
+				root := map[playerDiscoveryService]string{
+					playerDiscoveryRadio: "ui:/airableradios", playerDiscoveryPodcast: "airable:linkService_airable.feeds",
+					playerDiscoveryUPnP: "ui:/upnp",
+				}[service]
+				backend := &playerDiscoveryUITestBackend{
+					rows: func(_ context.Context, _ playerSpeaker, path string, from, to int) (*kefw2.RowsResponse, error) {
+						if path != root || from != 0 || to != playerDiscoveryDefaultPageSize-1 {
+							return nil, fmt.Errorf("unexpected browse: %s %d..%d", path, from, to)
 						}
-					} else {
-						_, command = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+						return &kefw2.RowsResponse{RowsCount: 1, Rows: []kefw2.ContentItem{{
+							Title: "Browse menu content", Type: kefw2.ContentTypeContainer, Path: "opaque:/category",
+						}}}, nil
+					},
+				}
+				m := playerSourcesBrowseTestModel(t, backend, service)
+				if mouse {
+					m.ui.searchActive = true
+					m.ui.search.SetValue("previous search")
+					m.ui.search.Focus()
+				}
+				m.View()
+				var command tea.Cmd
+				if mouse {
+					var ok bool
+					command, ok = m.ui.root.Click(fmt.Sprintf("source-nav-%d", m.ui.sourceNavIndex))
+					if !ok {
+						t.Fatal("browse entry is not clickable")
 					}
-					messages := playerLayoutTestMessages(command)
-					if len(messages) != 1 {
-						t.Fatalf("browse activation produced %d messages", len(messages))
-					}
-					_, command = m.Update(messages[0])
-					playerDiscoveryUITestComplete(t, m, command)
-					p := m.ui.discovery.presentation()
-					if m.ui.pane != playerPaneDiscover || p.service != service || m.ui.searchActive ||
-						m.ui.search.Value() != "" ||
-						p.state.status != playerDiscoveryReady || len(p.state.page.items) != 1 ||
-						!strings.Contains(ansi.Strip(m.View().Content), "Browse menu content") {
-						t.Fatalf("browse menu not shown in Discover: %+v", p)
-					}
-					if calls := backend.calls(); len(calls) != 1 || calls[0].name != "rows" {
-						t.Fatalf("browsing did more than read a menu: %+v", calls)
-					}
-				})
-			}
+				} else {
+					_, command = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+				}
+				messages := playerLayoutTestMessages(command)
+				if len(messages) != 1 {
+					t.Fatalf("browse activation produced %d messages", len(messages))
+				}
+				_, command = m.Update(messages[0])
+				playerDiscoveryUITestComplete(t, m, command)
+				p := m.ui.discovery.presentation()
+				if m.ui.pane != playerPaneDiscover || p.service != service || m.ui.searchActive ||
+					m.ui.search.Value() != "" ||
+					p.state.status != playerDiscoveryReady || len(p.state.page.items) != 1 ||
+					!strings.Contains(ansi.Strip(m.View().Content), "Browse menu content") {
+					t.Fatalf("browse menu not shown in Discover: %+v", p)
+				}
+				if calls := backend.calls(); len(calls) != 1 || calls[0].name != "rows" {
+					t.Fatalf("browsing did more than read a menu: %+v", calls)
+				}
+			})
 		}
 	}
 }
 
 func playerSourcesBrowseTestModel(
-	t *testing.T, backend *playerDiscoveryUITestBackend, layout string, service playerDiscoveryService,
+	t *testing.T, backend *playerDiscoveryUITestBackend, service playerDiscoveryService,
 ) *playerModel {
 	t.Helper()
 	m, discovery, _, _ := playerDiscoveryUITestModel(t, backend)
-	m.layout = layout
-	m.ui = newPlayerLayoutUI(layout, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	m.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	m.ui.discovery = discovery
 	m.ui.pane = playerPaneSources
 	m.ui.focus.Set(playerPaneSources)
@@ -171,7 +164,7 @@ func playerSourcesBrowseTestModel(
 }
 
 func TestPlayerSourcesNavigationKeepsCompactSelectionVisible(t *testing.T) {
-	m := playerSourcesTestModel(t, playerListeningDesk, 60, 18)
+	m := playerSourcesTestModel(t, 60, 18)
 	m.View()
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEnd})
 	if !strings.Contains(ansi.Strip(m.View().Content), ">  UPnP library") {
@@ -188,7 +181,7 @@ func TestPlayerSourcesNavigationKeepsCompactSelectionVisible(t *testing.T) {
 }
 
 func TestPlayerSourcesMouseSelectionAndCapturedStandby(t *testing.T) {
-	m := playerSourcesTestModel(t, playerListeningDesk, 160, 44)
+	m := playerSourcesTestModel(t, 160, 44)
 	index := -1
 	for i, item := range m.ui.sourceNavItems() {
 		if item.source == kefw2.SourceStandby {
@@ -218,7 +211,7 @@ func TestPlayerSourcesMouseSelectionAndCapturedStandby(t *testing.T) {
 }
 
 func TestPlayerSourcesDisableWritesButAllowBrowsingWhenStale(t *testing.T) {
-	m := playerSourcesTestModel(t, playerListeningDesk, 160, 44)
+	m := playerSourcesTestModel(t, 160, 44)
 	m.ui.controls.state.ready = false
 	for index, item := range m.ui.sourceNavItems() {
 		m.ui.pane = playerPaneSources
@@ -237,7 +230,7 @@ func TestPlayerSourcesDisableWritesButAllowBrowsingWhenStale(t *testing.T) {
 }
 
 func TestPlayerSourcesStandbyIsMarkedAndAvailableInChooser(t *testing.T) {
-	m := playerSourcesTestModel(t, playerListeningDesk, 160, 44)
+	m := playerSourcesTestModel(t, 160, 44)
 	m.snapshot.Data.Power = kefw2.SpeakerStatusStandby
 	if !strings.Contains(ansi.Strip(m.View().Content), "* Off / Standby") {
 		t.Fatal("confirmed standby was not marked in source navigation")
@@ -249,94 +242,88 @@ func TestPlayerSourcesStandbyIsMarkedAndAvailableInChooser(t *testing.T) {
 }
 
 func TestPlayerVisualHierarchyFollowsPaneAndSelection(t *testing.T) {
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		t.Run(layout, func(t *testing.T) {
-			m := playerSourcesTestModel(t, layout, 160, 44)
-			m.ui.discovery.state.page.items = []kefw2.ContentItem{{Title: "First station"}, {Title: "Second station"}}
-			m.ui.discovery.selection = 0
+	m := playerSourcesTestModel(t, 160, 44)
+	m.ui.discovery.state.page.items = []kefw2.ContentItem{{Title: "First station"}, {Title: "Second station"}}
+	m.ui.discovery.selection = 0
+	m.View()
+	sourceTitle := playerNodeCells(t, m, "title-sources")
+	if !playerSameColor(sourceTitle[0].Style.Fg, playerAccentColor) {
+		t.Fatal("active pane title is not accented")
+	}
+	titleRect, _ := m.ui.root.Frame().Rect("title-sources")
+	borderLine := strings.Split(m.View().Content, "\n")[titleRect.Min.Y-1]
+	border := playerRenderedCells(borderLine)[titleRect.Min.X-1]
+	if border.Content != "╭" || !playerSameColor(border.Style.Fg, playerAccentColor) {
+		t.Fatal("active pane lacks the accented rounded-border focus cue")
+	}
+	row := playerNodeCells(t, m, "source-nav-0")
+	if !playerSameColor(row[0].Style.Bg, playerSelectionFill) {
+		t.Fatal("active selection lacks a filled highlight")
+	}
+	m.Update(tea.KeyPressMsg{Code: '2', Mod: tea.ModAlt})
+	m.View()
+	sourceTitle = playerNodeCells(t, m, "title-sources")
+	if playerSameColor(sourceTitle[0].Style.Fg, playerAccentColor) {
+		t.Fatal("inactive pane retained active styling")
+	}
+	row = playerNodeCells(t, m, "discovery-row-0")
+	other := playerNodeCells(t, m, "discovery-row-1")
+	if !playerSameColor(row[0].Style.Bg, playerSelectionFill) ||
+		playerSameColor(row[0].Style.Bg, other[0].Style.Bg) {
+		t.Fatal("selected discovery item does not stand out")
+	}
+	m.ui.discovery.selection = 1
+	m.View()
+	if !playerSameColor(playerNodeCells(t, m, "discovery-row-1")[0].Style.Bg, playerSelectionFill) {
+		t.Fatal("selection highlight did not follow the item")
+	}
+	help := playerNodeCells(t, m, "help-open")
+	if !playerSameColor(help[0].Style.Fg, lipgloss.Color("#fbbf24")) ||
+		playerSameColor(help[0].Style.Fg, help[4].Style.Fg) {
+		t.Fatal("keyboard hints are not distinguished from their descriptions")
+	}
+	m.ui.discovery.confirmation = &playerDiscoveryConfirmation{}
+	m.View()
+	cancel := playerNodeCells(t, m, "discovery-confirm-no")
+	if !playerSameColor(cancel[0].Style.Bg, playerAccentColor) {
+		t.Fatal("modal compositing erased the selected button highlight")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m.View()
+	if !playerSameColor(playerNodeCells(t, m, "discovery-confirm-yes")[0].Style.Bg, playerAccentColor) {
+		t.Fatal("confirmation highlight did not follow keyboard navigation")
+	}
+}
+
+func TestPlayerSearchUsesAvailablePaneWidth(t *testing.T) {
+	for _, width := range []int{60, 80, 100, 140} {
+		t.Run(fmt.Sprintf("%d", width), func(t *testing.T) {
+			m := playerSourcesTestModel(t, width, 30)
+			m.ui.pane = playerPaneDiscover
 			m.View()
-			sourceTitle := playerNodeCells(t, m, "title-sources")
-			if !playerSameColor(sourceTitle[0].Style.Fg, playerAccentColor) {
-				t.Fatal("active pane title is not accented")
+			if !strings.Contains(ansi.Strip(m.View().Content), "Search radio or podcasts") {
+				t.Fatal("search placeholder is clipped despite sufficient pane width")
 			}
-			titleRect, _ := m.ui.root.Frame().Rect("title-sources")
-			borderLine := strings.Split(m.View().Content, "\n")[titleRect.Min.Y-1]
-			border := playerRenderedCells(borderLine)[titleRect.Min.X-1]
-			if border.Content != "╭" || !playerSameColor(border.Style.Fg, playerAccentColor) {
-				t.Fatal("active pane lacks the accented rounded-border focus cue")
-			}
-			row := playerNodeCells(t, m, "source-nav-0")
-			if !playerSameColor(row[0].Style.Bg, playerSelectionFill) {
-				t.Fatal("active selection lacks a filled highlight")
-			}
-			m.Update(tea.KeyPressMsg{Code: '2', Mod: tea.ModAlt})
+			query := strings.Repeat("long query ", 20) + "ending"
+			m.ui.search.SetValue(query)
+			m.ui.search.CursorEnd()
+			m.ui.searchActive = true
+			m.ui.search.Focus()
 			m.View()
-			sourceTitle = playerNodeCells(t, m, "title-sources")
-			if playerSameColor(sourceTitle[0].Style.Fg, playerAccentColor) {
-				t.Fatal("inactive pane retained active styling")
+			cells := playerNodeCells(t, m, "search")
+			var text strings.Builder
+			for _, cell := range cells {
+				text.WriteString(cell.Content)
 			}
-			row = playerNodeCells(t, m, "discovery-row-0")
-			other := playerNodeCells(t, m, "discovery-row-1")
-			if !playerSameColor(row[0].Style.Bg, playerSelectionFill) ||
-				playerSameColor(row[0].Style.Bg, other[0].Style.Bg) {
-				t.Fatal("selected discovery item does not stand out")
-			}
-			m.ui.discovery.selection = 1
-			m.View()
-			if !playerSameColor(playerNodeCells(t, m, "discovery-row-1")[0].Style.Bg, playerSelectionFill) {
-				t.Fatal("selection highlight did not follow the item")
-			}
-			help := playerNodeCells(t, m, "help-open")
-			if !playerSameColor(help[0].Style.Fg, lipgloss.Color("#fbbf24")) ||
-				playerSameColor(help[0].Style.Fg, help[4].Style.Fg) {
-				t.Fatal("keyboard hints are not distinguished from their descriptions")
-			}
-			m.ui.discovery.confirmation = &playerDiscoveryConfirmation{}
-			m.View()
-			cancel := playerNodeCells(t, m, "discovery-confirm-no")
-			if !playerSameColor(cancel[0].Style.Bg, playerAccentColor) {
-				t.Fatal("modal compositing erased the selected button highlight")
-			}
-			m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
-			m.View()
-			if !playerSameColor(playerNodeCells(t, m, "discovery-confirm-yes")[0].Style.Bg, playerAccentColor) {
-				t.Fatal("confirmation highlight did not follow keyboard navigation")
+			if !strings.Contains(text.String(), "ending") || m.ui.search.Value() != query {
+				t.Fatalf("search did not reveal its cursor without changing the query: %q", text.String())
 			}
 		})
 	}
 }
 
-func TestPlayerSearchUsesAvailablePaneWidth(t *testing.T) {
-	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
-		for _, width := range []int{60, 80, 100, 140} {
-			t.Run(fmt.Sprintf("%s/%d", layout, width), func(t *testing.T) {
-				m := playerSourcesTestModel(t, layout, width, 30)
-				m.ui.pane = playerPaneDiscover
-				m.View()
-				if !strings.Contains(ansi.Strip(m.View().Content), "Search radio or podcasts") {
-					t.Fatal("search placeholder is clipped despite sufficient pane width")
-				}
-				query := strings.Repeat("long query ", 20) + "ending"
-				m.ui.search.SetValue(query)
-				m.ui.search.CursorEnd()
-				m.ui.searchActive = true
-				m.ui.search.Focus()
-				m.View()
-				cells := playerNodeCells(t, m, "search")
-				var text strings.Builder
-				for _, cell := range cells {
-					text.WriteString(cell.Content)
-				}
-				if !strings.Contains(text.String(), "ending") || m.ui.search.Value() != query {
-					t.Fatalf("search did not reveal its cursor without changing the query: %q", text.String())
-				}
-			})
-		}
-	}
-}
-
 func TestPlayerServiceFocusDoesNotShiftToolbar(t *testing.T) {
-	m := playerSourcesTestModel(t, playerListeningDesk, 140, 30)
+	m := playerSourcesTestModel(t, 140, 30)
 	m.View()
 	before, _ := m.ui.root.Frame().Rect("service-podcast")
 	m.ui.focus.Set("service-radio")
@@ -348,7 +335,7 @@ func TestPlayerServiceFocusDoesNotShiftToolbar(t *testing.T) {
 }
 
 func TestPlayerDisabledControlFocusRemainsVisibleWithoutMovingNeighbors(t *testing.T) {
-	m := playerSourcesTestModel(t, playerListeningDesk, 140, 30)
+	m := playerSourcesTestModel(t, 140, 30)
 	m.View()
 	before, _ := m.ui.root.Frame().Rect(playerFocusPlayPause)
 	m.ui.focus.Set(string(playerControlPrevious))

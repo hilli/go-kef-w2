@@ -164,7 +164,7 @@ func TestPlayerPaletteSwitchesInputsDirectlyIncludingOff(t *testing.T) {
 	} {
 		t.Run(string(test.source), func(t *testing.T) {
 			h := newPlayerControlsUITestHarness(t)
-			h.model.ui = newPlayerLayoutUI(playerListeningDesk, filepath.Join(t.TempDir(), "kefw2.yaml"))
+			h.model.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 			h.model.ui.controls = h.ui
 			h.model.addExtension(h.model.ui.extension())
 			h.sendRaw(tea.WindowSizeMsg{Width: 100, Height: 30})

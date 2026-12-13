@@ -217,13 +217,13 @@ func playerDiscoveryUITestConnectingModel(
 	b := playerSpeaker{Name: "Bedroom", IPAddress: "10.0.0.2"}
 	selection := playerSelection{configured: []playerSpeaker{a, b}, selected: &a}
 	sessions := &fakePlayerFactory{autoFinish: true}
-	model := newPlayerModel(context.Background(), playerDiscoveryBrowser, selection, sessions.newSession)
+	model := newPlayerModel(context.Background(), selection, sessions.newSession)
 	ui := newPlayerDiscoveryUI()
 	ui.radioQueue.dir = t.TempDir()
 	ui.factory = backend.factory
 	model.addExtension(ui.extension())
 	model.Init()
-	model.ui = newPlayerLayoutUI(playerDiscoveryBrowser, filepath.Join(t.TempDir(), "kefw2.yaml"))
+	model.ui = newPlayerLayoutUI(filepath.Join(t.TempDir(), "kefw2.yaml"))
 	model.ui.queue = newPlayerQueueUI()
 	model.ui.queue.current = playerQueueUIState{
 		Generation: model.generation, Ready: true,
