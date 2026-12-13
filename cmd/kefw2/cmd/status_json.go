@@ -34,7 +34,7 @@ type trackStatus struct {
 }
 
 func runStatusJSON(cmd *cobra.Command) error {
-	snapshot, err := readStatus(cmd.Context(), currentSpeaker)
+	snapshot, err := readDisplayStatus(cmd.Context(), currentSpeaker)
 	if err != nil {
 		return err
 	}
@@ -90,10 +90,7 @@ func readStatus(ctx context.Context, speaker *kefw2.KEFSpeaker) (statusSnapshot,
 			if duration > 0 {
 				result.Playback.DurationMS = &duration
 			}
-			result.Playback.Track = &trackStatus{
-				Title: pd.TrackRoles.Title, Artist: pd.TrackRoles.MediaData.MetaData.Artist,
-				Album: pd.TrackRoles.MediaData.MetaData.Album, ImageURL: pd.TrackRoles.Icon,
-			}
+			result.Playback.Track = statusTrack(pd)
 		}
 	}
 	snapshot.Data = result

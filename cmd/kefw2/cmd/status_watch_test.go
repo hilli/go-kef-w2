@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/hilli/go-kef-w2/kefw2"
 )
 
 func receiveWatch[T any](t *testing.T, ch <-chan T) T {
@@ -351,5 +353,81 @@ func TestStatusImageURL(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestWatchEventConnectionSignalsQueueEventsSeparately(t *testing.T) {
+	polls := []string{
+		`[{"path":"playlists:pq/getitems","rowsVersion":2}]`,
+		`[{"path":"settings:/mediaPlayer/playMode","itemValue":{"type":"string_","string_":"shuffle"}}]`,
+		`[{"path":"player:volume","itemValue":{"type":"i32_","i32_":25}}]`,
+	}
+	release := make(chan struct{})
+	subscribed := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/event/modifyQueue":
+			subscribed <- r.URL.Query().Get("subscribe")
+			_, _ = io.WriteString(w, `"queue"`)
+		case "/api/event/pollQueue":
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = io.WriteString(w, polls[0])
+			polls = polls[1:]
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	refresh, queueChanged := make(chan struct{}, 1), make(chan struct{}, 1)
+	done := make(chan error, 1)
+	speaker := &kefw2.KEFSpeaker{IPAddress: strings.TrimPrefix(server.URL, "http://")}
+	go func() { done <- watchEventConnection(ctx, speaker, refresh, queueChanged, func(error) {}) }()
+	defer func() {
+		cancel()
+		_ = receiveWatch(t, done)
+	}()
+	if subscriptions := receiveWatch(t, subscribed); !strings.Contains(subscriptions, "playlists:pq/getitems") ||
+		!strings.Contains(subscriptions, "settings:/mediaPlayer/playMode") {
+		t.Fatalf("queue subscriptions missing: %s", subscriptions)
+	}
+	for range 2 {
+		release <- struct{}{}
+		receiveWatch(t, queueChanged)
+	}
+	if len(refresh) != 0 {
+		t.Fatal("queue events also refreshed status")
+	}
+	release <- struct{}{}
+	receiveWatch(t, refresh)
+	if len(queueChanged) != 0 {
+		t.Fatal("status event invalidated the queue")
+	}
+}
+
+func TestWatchEventConnectionWithoutQueueOmitsQueueSubscriptions(t *testing.T) {
+	subscribed := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/event/modifyQueue" {
+			subscribed <- r.URL.Query().Get("subscribe")
+			_, _ = io.WriteString(w, `"queue"`)
+			return
+		}
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	speaker := &kefw2.KEFSpeaker{IPAddress: strings.TrimPrefix(server.URL, "http://")}
+	go func() { done <- watchEventConnection(ctx, speaker, make(chan struct{}, 1), nil, func(error) {}) }()
+	subscriptions := receiveWatch(t, subscribed)
+	cancel()
+	_ = receiveWatch(t, done)
+	if strings.Contains(subscriptions, "playlists:") || strings.Contains(subscriptions, "playMode") {
+		t.Fatalf("status watch subscribed to queue events: %s", subscriptions)
 	}
 }

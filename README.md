@@ -12,7 +12,7 @@ CLI, library and apps (planned) for controlling KEFs W2 platform based speakers 
 
 Grab a version for your OS from the [releases](https://github.com/hilli/go-kef-w2/releases) page.
 
-If you are a developer and have [Go](https://go.dev/) 1.26 or newer installed, you can install the latest version directly:
+If you are a developer and have [Go](https://go.dev/) 1.27.3 or newer installed, you can install the latest version directly:
 
 ```shell
 go install github.com/hilli/go-kef-w2/cmd/kefw2@latest
@@ -289,10 +289,11 @@ These finite commands emit one JSON object with a `data` field, plus `speaker`
 identity for speaker-specific operations. JSON mode does not prompt, render
 artwork, or print progress or ANSI colors. Failures exit with status 1 and send
 diagnostics to stderr rather than returning fabricated values. Operational
-commands support `--json`; help-only command groups, shell completion and skill
-installation/display are not JSON APIs. Existing human-facing commands remain
-interactive by default. `status watch --json` emits complete snapshots, while
-`events --json` emits individual events; both are unbounded JSON Lines streams.
+commands support `--json`; the interactive player, help-only command groups,
+shell completion and skill installation/display are not JSON APIs. Existing
+human-facing commands remain interactive by default. `status watch --json`
+emits complete snapshots, while `events --json` emits individual events; both
+are unbounded JSON Lines streams.
 
 For example:
 
@@ -319,6 +320,183 @@ millisecond playback times; `playback` is `null` on standby/physical inputs and
 unknown or inapplicable playback times are `null`.
 Track metadata includes `image_url`, with an empty string when no artwork URL
 is available.
+
+### Interactive player
+
+The player controls one speaker at a time in a terminal, with keyboard and
+mouse support. Sources, Discover and the queue sit side by side above Now
+Playing and Volume; the right-hand pane can show track details instead.
+For scriptable live status, see [Live status](#live-status); the player itself
+has no JSON interface.
+
+```shell
+kefw2 player
+kefw2 --speaker "Living Room" player
+```
+
+The pane arrangement is saved in `player-layout.yaml` next to the
+configuration file. Launching the player does not change the
+speaker's input or playback.
+
+At startup, `--speaker NAME_OR_IP` takes precedence over `KEFW2_SPEAKER` or
+the `speaker` configuration value, then the configured default or sole
+configured speaker. If several speakers have no default, the player opens a
+chooser. With no configured or explicit target, first use
+`kefw2 config speaker discover --save` or `kefw2 config speaker add IP`.
+Use an IP to disambiguate duplicate names; an unconfigured explicit target is
+for the current session only.
+
+Press uppercase `S` or click the speaker name to choose another configured
+speaker; lowercase `s` opens the input chooser. Changing which speaker is
+controlled does not change the saved default, transfer playback, or copy
+source, volume or queue state. If the selected speaker is unavailable, it
+remains selected: retry or choose another rather than silently controlling the
+previous speaker. An action already accepted by the previous speaker cannot be
+recalled, and failed actions are not automatically replayed. On failed status
+reads, the selected speaker's last confirmed state is marked stale. If the
+event stream disconnects, writes pause until a fresh status poll succeeds;
+unsent actions are discarded, and uncertain dispatched actions identify their
+original target.
+
+The player shows the speaker's confirmed power and actual input; the input is
+not the service being browsed. Radio and Podcasts are Wi-Fi services; browsing
+them does not switch inputs.
+The narrow Sources sidebar lists physical inputs, **Off / Standby**, and Wi-Fi
+browsing shortcuts. Click an input to select it, then use Enter, Open or a
+double-click to activate it. A single click opens a Wi-Fi service. `*` marks
+the confirmed input; Off puts only the selected speaker into standby.
+Unsupported inputs are dimmed and marked `-`.
+Active panes use cyan double borders, selected rows have filled highlights,
+and keyboard hints are amber. Saved custom widths remain unchanged; `p`, then
+`R` restores the narrower default.
+
+The bottom row has separate **Now Playing** and **Volume** panes. Now Playing
+shows the actual input, playback details and transport controls. When a track
+provides cover art and the terminal has room, Bubble Tea displays it using
+native graphics or colored cells. Detection picks Kitty graphics only in kitty
+and Ghostty; in other Kitty-capable terminals, such as Rex, pass
+`--image-protocol kitty` (also `iterm2`, `sixel`, `halfblocks`; default
+`auto`). Volume holds the slider and mute control.
+Click a pane title or use Tab to focus its controls.
+
+Press `n` or click **[n Full]** in Now Playing for full-screen cover art and
+track details. Playback and volume shortcuts still work.
+Press `n` or Esc to return to the previous layout and focus.
+
+Search stations or podcasts, open a series to browse episodes, or browse UPnP
+and add supported tracks to the active queue. Selecting a result previews it;
+playing a station or episode is explicit and can change playback. Radio play
+can switch to Wi-Fi and replace the queue. An empty queue needs no confirmation;
+a known non-empty queue offers **Save & play** (`y` confirms). Before playback,
+the player reads the queue again and saves its tracks and order to a private,
+per-speaker `radio-return-*.yaml` snapshot in the saved queues directory.
+If the queue cannot be saved for restoration, radio playback is canceled.
+Changing radio stations with an empty queue preserves the snapshot.
+
+Click **Stop**, press uppercase `X`, or select **Playback: stop** in Commands
+to stop a Wi-Fi/Bluetooth stream, including radio without pause support.
+Stopping radio restores its saved queue only if the active queue is still empty,
+without starting playback. Conflicts or uncertain restores retain the snapshot
+for recovery; `kefw2 queue saved` lists it. Explicit `queue load NAME` also starts
+playback, unlike the player's automatic restore. Snapshots survive player restarts
+and are isolated by speaker; playback position and shuffle/repeat are not saved.
+TV, Optical, Coaxial, Aux and USB show `external audio` when
+playback data is unavailable; transport/seek depend on the input and media. In
+the player, UPnP supports browsing, enqueueing and searching an indexed library,
+not favorites or direct playback from a result. Open **Settings → UPnP library**
+(or click **Library** in Discover), select a server and press Enter to use it,
+then `I` to build or refresh its search index
+(`x` cancels indexing; browsing keeps working). To play a UPnP track, enqueue it,
+select it in the queue and press Enter; enqueueing alone does not start playback.
+
+| Action | Keyboard |
+| --- | --- |
+| Focus and navigate | `Tab` / `Shift+Tab`; arrows or `j` / `k` |
+| Speaker / input | `S` / `s`, then arrows and Enter; Esc cancels |
+| Sources sidebar | `Alt+1` by default, or Tab to focus; arrows or `j` / `k` select; Enter opens/switches |
+| Browse Wi-Fi | Click Radio, Podcasts or UPnP to open its menu in Discover; select it again to return to the menu |
+| Confirmation dialogs | Tab/Shift+Tab or Left/Right selects; Enter activates; `y` confirms, `n`/Esc cancels; Cancel is the default |
+| Search / details | `/` to search; Enter submits or opens/plays supported results; `i` opens details |
+| Queue | `Q` focuses queue; queue focus: `Ctrl+k` / `Ctrl+j` move row |
+| Settings | Click Settings or `Ctrl+,` where supported; arrows/Tab select, Enter opens/toggles, Esc returns/closes |
+| Equalizer | `E`, Settings → Equalizer or Commands; arrows adjust drafts, `a` applies, `r` reloads, Esc cancels |
+| Command palette | `Ctrl+Shift+P`, or `Ctrl+P` fallback; type to fuzzy-filter actions, arrows select, Enter runs, Esc closes |
+| Panes | `p` opens Move, Resize, Zoom and Reset; `z` toggles zoom, which follows focus |
+| Full-screen Now Playing | `n` expands cover art and details; `n` or Esc returns |
+| Playback / volume | Space toggles; `X` stops; `[` / `]` skip; `,` / `.` seek; `+` / `-` adjust volume; `m` toggles mute |
+| Errors | `R` retries a failed volume change when offered; `D` dismisses control/volume errors |
+| Help / quit | `?`; `q` or Ctrl+C |
+
+Printable shortcuts apply outside text fields; pane and menu keys depend on
+focus. In Discover, `1` / `2` / `3` select Radio / Podcasts / UPnP, `<` / `>`
+page results, and `e` (or **Queue**) appends the selected podcast episode or
+supported UPnP track without starting playback. `b` / Backspace (or **Back**)
+returns to the previous discovery list. Opening a podcast skips a sole
+**Episodes** folder and keeps the show title above the episode list.
+`r` retries an offered
+failed discovery read, not a playback, favorite or enqueue action.
+
+When details fill the right-hand pane, `Q` shows the queue there and pressing
+it again returns to discovery. With queue
+focus, Enter plays, Delete removes, `c` prompts to clear (`y` confirms), `h`
+toggles shuffle, and `t` cycles repeat (both wait until the current mode is
+known). Use `r` to reload an uncertain queue
+and `a` to acknowledge it after reviewing the refreshed result. The queue and
+mode refresh automatically when another controller changes them and after the
+connection recovers. Moves check
+for intervening changes but cannot guarantee atomicity against another controller.
+
+Settings consolidates speaker/input selection, UPnP server and index management,
+pane arrangement, reduced motion and EQ. Index progress/errors remain visible in
+Discover; the dialog offers reload, retry/refresh and cancel. Closing it does
+not cancel indexing. The existing `S`, `s`, `p` and UPnP `u`/`I`/`x` shortcuts
+remain available outside text fields and dialogs.
+
+The **Equalizer** dialog (`E`) adjusts the selected speaker's active input:
+treble, bass extension, balance, desk/wall compensation and levels, phase
+correction, and subwoofer output/gain where supported. Keyboard controls and
+mouse sliders use the speaker's own ranges and steps. Edits remain drafts until
+**Apply**, which sends only changed fields and confirms the result by reading
+back. **Reload** discards drafts; **Cancel** discards unapplied edits but cannot
+undo writes already sent. Input changes, stale status and uncertain writes
+require reloading rather than automatic retries. Advanced crossovers,
+calibration and profile identifiers stay out of this dialog.
+
+The command palette also opens from **Commands** in the header. It lists player
+actions and settings with their shortcuts, and explains disabled actions.
+Every supported input, including **Off / Standby**, is a direct command
+(for example, type `input off`); Enter switches immediately without the picker.
+Bubble Tea requests enhanced keyboard reporting; **Ctrl+Shift+P** works when
+the terminal sends its Shift modifier distinctly. Many terminals and multiplexers
+report it as **Ctrl+P**, which opens the same palette and is the reliable fallback.
+Ctrl+k/Ctrl+j keep their queue-reordering meaning. Typing in the palette never
+triggers player shortcuts; playback and queue actions keep their existing
+readiness checks and confirmations.
+
+In the `p` pane menu, `m` moves, `r` resizes, `z` zooms, uppercase `R`
+resets the arrangement, `b` swaps Now Playing and Volume, and `a` toggles
+reduced motion (panes snap instead of gliding into place). Rounded frames and
+cyan titles indicate the active pane; keyboard focus highlights controls without
+moving their neighbors. Now Playing emphasizes the track, while warnings remain
+amber and dialogs dim the background. Use Left/Right, Enter
+and Esc to preview, commit or cancel changes. `p` then `d` switches the
+right-hand pane between the queue and details; the choice is saved. A malformed
+or unsupported layout file is left untouched until Reset replaces it. A layout
+file from an earlier preview with separate Listening Desk and Discovery
+Browser arrangements keeps the Listening Desk arrangement.
+
+With the mouse, click controls or rows, double-click a navigable container to
+open it or a station/episode to play. Drag a pane's `::` title grip over another
+visible pane in the same row to reorder; this also works for Now Playing and
+Volume. Dropped panes glide into place using Bloom layout animation. Drag upper-pane dividers to resize and queue-row grips to reorder.
+Layout changes are saved; Esc, losing terminal
+focus or dropping outside the row cancels a pane move. Collapsed single-pane
+rows cannot be reordered by dragging. Click or drag the volume slider,
+or use Left/Right while it has focus; `+` / `-` adjust by 1. Volume respects the
+selected speaker's maximum, and increases are disabled if that limit cannot
+be read. Seek moves by 10 seconds and requires supported, currently playing
+non-live media with a known position and duration. Review the speaker and
+current state before retrying an uncertain action.
 
 ### Live status
 

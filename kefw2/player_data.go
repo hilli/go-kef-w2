@@ -26,7 +26,8 @@ type PlayerData struct {
 
 // PlayerResource contains duration information for a media resource.
 type PlayerResource struct {
-	Duration int `json:"duration"` // Duration in milliseconds
+	Duration int    `json:"duration"` // Duration in milliseconds
+	URI      string `json:"uri,omitempty"`
 }
 
 // PlayerTrackRoles contains track metadata including title, icon, and media data.
@@ -60,6 +61,7 @@ type PlayerControls struct {
 
 // PlayerMediaRoles contains media role information and additional metadata.
 type PlayerMediaRoles struct {
+	Path       string                   `json:"path"`
 	AudioType  string                   `json:"audioType"`  // Type of audio content
 	DoNotTrack bool                     `json:"doNotTrack"` // Privacy setting
 	Type       string                   `json:"type"`       // Media type

@@ -57,19 +57,23 @@ var statusCmd = &cobra.Command{
 					headerPrinter.Print("Source: ")
 					contentPrinter.Println(source)
 					if source == kefw2.SourceWiFi {
+						track := statusTrack(pd)
+						if err := resolveStatusQueueTrack(ctx, currentSpeaker, pd, track); err != nil {
+							errorPrinter.Println("Queue metadata unavailable:", err)
+						}
 						headerPrinter.Print("Audio Transport: ")
 						contentPrinter.Println(pd.MediaRoles.Title)
-						if pd.TrackRoles.MediaData.MetaData.Artist != "" {
+						if track.Artist != "" {
 							headerPrinter.Print("Artist: ")
-							contentPrinter.Println(pd.TrackRoles.MediaData.MetaData.Artist)
+							contentPrinter.Println(track.Artist)
 						}
-						if pd.TrackRoles.MediaData.MetaData.Album != "" {
+						if track.Album != "" {
 							headerPrinter.Print("Album: ")
-							contentPrinter.Println(pd.TrackRoles.MediaData.MetaData.Album)
+							contentPrinter.Println(track.Album)
 						}
-						if pd.TrackRoles.Title != "" {
+						if track.Title != "" {
 							headerPrinter.Print("Track: ")
-							contentPrinter.Println(pd.TrackRoles.Title)
+							contentPrinter.Println(track.Title)
 						}
 						headerPrinter.Print("Duration: ")
 						if pd.Status.Duration == 0 {

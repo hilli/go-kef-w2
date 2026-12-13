@@ -39,15 +39,34 @@ type SavedQueue struct {
 	Tracks []SavedTrack `yaml:"tracks"`
 }
 
-// SavedTrack contains the minimal data needed to restore a track to the queue.
-// Only essential fields for playback and display are saved.
+// SavedTrack contains the data needed to restore a track to the queue,
+// including the service metadata the speaker needs to play non-UPnP items
+// such as podcast episodes.
 type SavedTrack struct {
 	Title    string             `yaml:"title"`
+	Type     string             `yaml:"type,omitempty"` // defaults to audio
+	Path     string             `yaml:"path,omitempty"`
 	Icon     string             `yaml:"icon,omitempty"`
 	Artist   string             `yaml:"artist,omitempty"`
 	Album    string             `yaml:"album,omitempty"`
+	Genre    string             `yaml:"genre,omitempty"`
+	Composer string             `yaml:"composer,omitempty"`
 	Duration int                `yaml:"duration,omitempty"` // milliseconds
+	Service  SavedTrackService  `yaml:"service,omitempty"`
+	Context  *kefw2.Context     `yaml:"context,omitempty"`
 	Resource SavedTrackResource `yaml:"resource"`
+	// Alternatives are the item's further stream resources, in order.
+	Alternatives []SavedTrackResource `yaml:"alternatives,omitempty"`
+}
+
+// SavedTrackService contains the streaming service's playback metadata.
+// An empty ServiceID restores as UPnP.
+type SavedTrackService struct {
+	ID                     string `yaml:"id,omitempty"`
+	Live                   bool   `yaml:"live,omitempty"`
+	ContentPlayContextPath string `yaml:"content_play_context_path,omitempty"`
+	PrePlayPath            string `yaml:"pre_play_path,omitempty"`
+	MaximumRetryCount      int    `yaml:"maximum_retry_count,omitempty"`
 }
 
 // SavedTrackResource contains the audio stream information.
@@ -56,28 +75,65 @@ type SavedTrackResource struct {
 	MimeType        string `yaml:"mimetype"`
 	BitRate         int    `yaml:"bitrate,omitempty"`
 	SampleFrequency int    `yaml:"samplefreq,omitempty"`
+	Duration        int    `yaml:"duration,omitempty"` // alternatives only; see SavedTrack.Duration
+}
+
+func savedTrackResource(res kefw2.MediaResource) SavedTrackResource {
+	return SavedTrackResource{
+		URI: res.URI, MimeType: res.MimeType, BitRate: res.BitRate,
+		SampleFrequency: res.SampleFrequency, Duration: res.Duration,
+	}
+}
+
+func (r SavedTrackResource) mediaResource() kefw2.MediaResource {
+	return kefw2.MediaResource{
+		URI: r.URI, MimeType: r.MimeType, BitRate: r.BitRate,
+		SampleFrequency: r.SampleFrequency, Duration: r.Duration,
+	}
 }
 
 // toSavedTrack converts a ContentItem to a SavedTrack.
 func toSavedTrack(item kefw2.ContentItem) SavedTrack {
 	track := SavedTrack{
 		Title: item.Title,
+		Path:  item.Path,
 		Icon:  item.Icon,
+	}
+	if item.Type != "" && item.Type != kefw2.ContentTypeAudio {
+		track.Type = item.Type
+	}
+	if item.Context != nil {
+		itemContext := *item.Context
+		track.Context = &itemContext
 	}
 
 	if item.MediaData != nil {
-		track.Artist = item.MediaData.MetaData.Artist
-		track.Album = item.MediaData.MetaData.Album
+		meta := item.MediaData.MetaData
+		track.Artist = meta.Artist
+		track.Album = meta.Album
+		track.Genre = meta.Genre
+		track.Composer = meta.Composer
+		serviceID := meta.ServiceID
+		if serviceID == "UPnP" {
+			// The default; restoring an empty ID sends UPnP again.
+			serviceID = ""
+		}
+		track.Service = SavedTrackService{
+			ID:                     serviceID,
+			Live:                   meta.Live,
+			ContentPlayContextPath: meta.ContentPlayContextPath,
+			PrePlayPath:            meta.PrePlayPath,
+			MaximumRetryCount:      meta.MaximumRetryCount,
+		}
 
-		if len(item.MediaData.Resources) > 0 {
-			res := item.MediaData.Resources[0]
-			track.Duration = res.Duration
-			track.Resource = SavedTrackResource{
-				URI:             res.URI,
-				MimeType:        res.MimeType,
-				BitRate:         res.BitRate,
-				SampleFrequency: res.SampleFrequency,
+		for i, res := range item.MediaData.Resources {
+			if i == 0 {
+				track.Duration = res.Duration
+				track.Resource = savedTrackResource(res)
+				track.Resource.Duration = 0
+				continue
 			}
+			track.Alternatives = append(track.Alternatives, savedTrackResource(res))
 		}
 	}
 
@@ -86,24 +142,41 @@ func toSavedTrack(item kefw2.ContentItem) SavedTrack {
 
 // toContentItem converts a SavedTrack back to a ContentItem for queue loading.
 func (t SavedTrack) toContentItem() kefw2.ContentItem {
+	itemType := t.Type
+	if itemType == "" {
+		itemType = kefw2.ContentTypeAudio
+	}
+	var itemContext *kefw2.Context
+	if t.Context != nil {
+		copied := *t.Context
+		itemContext = &copied
+	}
+	primary := t.Resource.mediaResource()
+	primary.Duration = t.Duration
+	resources := make([]kefw2.MediaResource, 0, 1+len(t.Alternatives))
+	resources = append(resources, primary)
+	for _, alternative := range t.Alternatives {
+		resources = append(resources, alternative.mediaResource())
+	}
 	return kefw2.ContentItem{
-		Title: t.Title,
-		Type:  "audio",
-		Icon:  t.Icon,
+		Title:   t.Title,
+		Type:    itemType,
+		Path:    t.Path,
+		Icon:    t.Icon,
+		Context: itemContext,
 		MediaData: &kefw2.MediaData{
 			MetaData: kefw2.MediaMetaData{
-				Artist: t.Artist,
-				Album:  t.Album,
+				Artist:                 t.Artist,
+				Album:                  t.Album,
+				Genre:                  t.Genre,
+				Composer:               t.Composer,
+				ServiceID:              t.Service.ID,
+				Live:                   t.Service.Live,
+				ContentPlayContextPath: t.Service.ContentPlayContextPath,
+				PrePlayPath:            t.Service.PrePlayPath,
+				MaximumRetryCount:      t.Service.MaximumRetryCount,
 			},
-			Resources: []kefw2.MediaResource{
-				{
-					URI:             t.Resource.URI,
-					MimeType:        t.Resource.MimeType,
-					BitRate:         t.Resource.BitRate,
-					Duration:        t.Duration,
-					SampleFrequency: t.Resource.SampleFrequency,
-				},
-			},
+			Resources: resources,
 		},
 	}
 }
