@@ -90,6 +90,11 @@ types, not literal JSON):
   `{state,position_ms:null|int,duration_ms:null|int,track:null|{title,artist,album,image_url}}`.
   Duration uses playback status or track resource metadata; unknown values remain `null`.
   `image_url` is the speaker-provided artwork URL, or `""` when unavailable.
+  During queue playback, status prefers the descriptive queue title when the
+  playing item can be matched unambiguously by path, ID, stream URI, or unique
+  title. Otherwise it keeps the embedded track title. JSON status/watch report
+  queue-read failures as errors; plain status reports a metadata warning and
+  keeps the embedded title.
 - Volume read: `{volume}`; write:
   `{action:"set_volume",accepted:true,volume}`.
 - Mute read: `{muted}`; write:
@@ -218,6 +223,11 @@ selected row, Enter plays, Delete removes, `c` prompts to clear (`y` confirms),
 queue and `a` to acknowledge it after reviewing the refreshed result. Moves
 check for intervening changes but cannot guarantee atomicity against another
 controller.
+Podcast queue rows show `Podcast: Episode` when the speaker supplies the show
+name in album metadata; otherwise only the episode title is shown.
+Now Playing likewise prefers the matched queue item's descriptive episode title
+over an embedded filename. It uses only fresh queue data from the selected
+speaker, never the highlighted row, and hides empty Artist and Album lines.
 Queue recovery appears in a separate amber frame above the playback controls:
 `[r Reload]` is amber when available, and `[a Review OK]` turns green once a
 readback can be acknowledged. Disabled actions are dimmed. The `?` help popup

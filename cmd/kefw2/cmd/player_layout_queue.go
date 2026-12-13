@@ -4,6 +4,7 @@ package cmd
 
 import (
 	"fmt"
+	"strings"
 
 	"bloomfx.dev/bloom"
 	"bloomfx.dev/bloom/on"
@@ -95,8 +96,9 @@ func (ui *playerLayoutUI) queueView(m *playerModel) bloom.Child {
 		controls = bloom.Box(playerFrameStyle(false), controls)
 		controlsHeight = 4
 	}
-	children = append(children, bloom.Fixed(controlsHeight, bloom.Column(controls).ID("queue-controls")))
-	rows := max(1, m.height-max(3, m.height/3)-9-controlsHeight-recoveryHeight)
+	children = append(children, bloom.Fixed(controlsHeight, bloom.Column(controls).ID("queue-controls")),
+		bloom.Fixed(1, bloom.Text("").ID("queue-list-spacer")))
+	rows := max(1, m.height-max(3, m.height/3)-10-controlsHeight-recoveryHeight)
 	start := max(0, uiIndex-rows+1)
 	end := min(len(state.Items), start+rows)
 	for i := start; i < end; i++ {
@@ -110,7 +112,13 @@ func (ui *playerLayoutUI) queueView(m *playerModel) bloom.Child {
 		if index == state.PlayingIndex {
 			playing = "▶"
 		}
-		title := fmt.Sprintf("%s%s %s", marker, playing, watchText(item.Title))
+		title := item.Title
+		if item.MediaData != nil && item.MediaData.MetaData.ServiceID == "airablePodcasts" {
+			if show := strings.TrimSpace(item.MediaData.MetaData.Album); show != "" {
+				title = show + ": " + title
+			}
+		}
+		title = fmt.Sprintf("%s%s %s", marker, playing, watchText(title))
 		row := bloom.Row(
 			bloom.Fixed(2, bloom.Text("::").ID(fmt.Sprintf("queue-grip-%d", index)).
 				On(on.Drag(func(event on.Event) tea.Cmd {

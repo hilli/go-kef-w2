@@ -1938,6 +1938,61 @@ func TestPlayerSearchTabsToServiceSelector(t *testing.T) {
 	}
 }
 
+func TestPlayerQueuePodcastNameAndButtonSpacing(t *testing.T) {
+	items := []kefw2.ContentItem{
+		{Title: "Episode", MediaData: &kefw2.MediaData{
+			MetaData: kefw2.MediaMetaData{ServiceID: "airablePodcasts", Album: "Show"},
+		}},
+		{Title: "Unknown show"},
+		{Title: "Author only", MediaData: &kefw2.MediaData{
+			MetaData: kefw2.MediaMetaData{ServiceID: "airablePodcasts", Artist: "Publisher"},
+		}},
+		{Title: "Music track", MediaData: &kefw2.MediaData{
+			MetaData: kefw2.MediaMetaData{ServiceID: "UPnP", Album: "Music album"},
+		}},
+	}
+	for _, layout := range []string{playerListeningDesk, playerDiscoveryBrowser} {
+		for _, recovery := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/recovery=%t", layout, recovery), func(t *testing.T) {
+				m := newPlayerModel(context.Background(), layout, playerSelection{}, nil)
+				m.ui = newPlayerLayoutUI(layout, filepath.Join(t.TempDir(), "kefw2.yaml"))
+				m.ui.queue = newPlayerQueueUI()
+				snapshot := &playerQueueSnapshot{rows: clonePlayerQueueItems(items)}
+				m.ui.queue.current = playerQueueUIState{Snapshot: snapshot, Ready: true, Uncertain: recovery}
+				m.ui.pane = ModeQueue
+				m.ui.focus.Set(ModeQueue)
+				m.addExtension(m.ui.extension())
+				m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+				content := ansi.Strip(m.View().Content)
+				if !strings.Contains(content, "Show: Episode") {
+					t.Error("queue did not show the podcast name before the episode title")
+				}
+				for _, unexpected := range []string{"Publisher:", "Music album:"} {
+					if strings.Contains(content, unexpected) {
+						t.Errorf("queue guessed a podcast name from %q", unexpected)
+					}
+				}
+				for _, title := range []string{"Unknown show", "Author only", "Music track"} {
+					if !strings.Contains(content, title) {
+						t.Errorf("queue lost an existing title: %s", title)
+					}
+				}
+				frame := m.ui.root.Frame()
+				controls, hasControls := frame.Rect("queue-controls")
+				spacer, hasSpacer := frame.Rect("queue-list-spacer")
+				first, hasFirst := frame.Rect("queue-row-0")
+				if !hasControls || !hasSpacer || !hasFirst || spacer.Dy() != 1 ||
+					spacer.Min.Y != controls.Max.Y || first.Min.Y != spacer.Max.Y {
+					t.Error("queue needs one blank row between the buttons and episodes")
+				}
+				if !reflect.DeepEqual(snapshot.rows, items) {
+					t.Error("queue formatting changed the underlying item metadata")
+				}
+			})
+		}
+	}
+}
+
 func TestPlayerQueueDragUsesDisplayedSnapshot(t *testing.T) {
 	m := newPlayerModel(context.Background(), playerListeningDesk, playerSelection{}, nil)
 	m.generation = 9

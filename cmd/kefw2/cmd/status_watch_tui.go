@@ -363,7 +363,13 @@ func appendWatchPlayback(lines []string, snapshot *statusSnapshot) []string {
 		lines = append(lines, "Transport: "+snapshot.Player.MediaRoles.Title)
 	}
 	if p.Track != nil {
-		lines = append(lines, "Artist: "+p.Track.Artist, "Album: "+p.Track.Album, "Track: "+p.Track.Title)
+		for _, field := range []struct{ label, value string }{
+			{"Artist", p.Track.Artist}, {"Album", p.Track.Album}, {"Track", p.Track.Title},
+		} {
+			if strings.TrimSpace(field.value) != "" {
+				lines = append(lines, field.label+": "+field.value)
+			}
+		}
 	}
 	if p.PositionMS != nil {
 		progress := formatDuration(*p.PositionMS)

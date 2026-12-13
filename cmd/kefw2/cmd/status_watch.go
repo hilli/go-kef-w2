@@ -68,7 +68,7 @@ func runStatusWatch(cmd *cobra.Command, _ []string) error {
 	speaker := currentSpeaker
 	eventSpeaker := *speaker
 	deps := watchDependencies{
-		read:   func(ctx context.Context) (statusSnapshot, error) { return readStatus(ctx, speaker) },
+		read:   func(ctx context.Context) (statusSnapshot, error) { return readDisplayStatus(ctx, speaker) },
 		action: func(ctx context.Context, key string) error { return controlWatch(ctx, speaker, key) },
 		events: func(ctx context.Context, refresh chan<- struct{}, health chan<- error) {
 			followWatchEvents(ctx, &eventSpeaker, refresh, health)

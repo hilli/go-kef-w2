@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 	"sync"
 
 	tea "charm.land/bubbletea/v2"
@@ -150,8 +149,7 @@ type playerQueueUI struct {
 	refreshPending bool
 	playInFlight   bool
 	playStatusSeq  uint64
-	playingPath    string
-	playingTitle   string
+	playing        kefw2.PlayerData
 }
 
 var (
@@ -318,8 +316,7 @@ func (u *playerQueueUI) reset(_ *playerModel) {
 	u.refreshPending = false
 	u.playInFlight = false
 	u.playStatusSeq = 0
-	u.playingPath = ""
-	u.playingTitle = ""
+	u.playing = kefw2.PlayerData{}
 	u.pruneWorkers()
 }
 
@@ -384,44 +381,20 @@ func (u *playerQueueUI) pruneWorkers() {
 }
 
 func (u *playerQueueUI) capturePlayback(snapshot *statusSnapshot) {
-	u.playingPath, u.playingTitle = "", ""
-	if snapshot != nil &&
-		(snapshot.Player.State == kefw2.PlayerStatePlaying || snapshot.Player.State == kefw2.PlayerStatePaused) &&
-		strings.HasPrefix(snapshot.Player.TrackRoles.Path, "playlists:item/") {
-		u.playingPath = snapshot.Player.TrackRoles.Path
-		u.playingTitle = snapshot.Player.TrackRoles.Title
+	u.playing = kefw2.PlayerData{}
+	if snapshot != nil && playingQueueTrack(snapshot.Player) {
+		u.playing = snapshot.Player
+		u.playing.TrackRoles.MediaData.Resources = append([]kefw2.PlayerResource(nil), u.playing.TrackRoles.MediaData.Resources...)
 	}
 	u.updatePlayingIndex()
 }
 
 func (u *playerQueueUI) updatePlayingIndex() {
 	u.current.PlayingIndex = -1
-	if u.playingPath == "" || u.current.Snapshot == nil {
+	if u.current.Snapshot == nil {
 		return
 	}
-	for i, row := range u.current.Snapshot.rows {
-		if row.Path != u.playingPath {
-			continue
-		}
-		if u.current.PlayingIndex >= 0 {
-			u.current.PlayingIndex = -1
-			return
-		}
-		u.current.PlayingIndex = i
-	}
-	if u.current.PlayingIndex >= 0 || u.playingTitle == "" {
-		return
-	}
-	for i, row := range u.current.Snapshot.rows {
-		if row.Title != u.playingTitle {
-			continue
-		}
-		if u.current.PlayingIndex >= 0 {
-			u.current.PlayingIndex = -1
-			return
-		}
-		u.current.PlayingIndex = i
-	}
+	u.current.PlayingIndex = queueTrackIndex(u.playing, u.current.Snapshot.rows)
 }
 
 func (u *playerQueueUI) authorize(

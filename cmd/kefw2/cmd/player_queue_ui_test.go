@@ -989,13 +989,32 @@ func TestPlayerQueueUINewerPlayRejectsOlderStatusRead(t *testing.T) {
 
 func TestPlayerQueueUIPlayingMarkerFallsBackToUniqueTitle(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		rows  []kefw2.ContentItem
-		path  string
-		title string
-		state string
-		want  int
+		name      string
+		rows      []kefw2.ContentItem
+		path      string
+		id        string
+		mediaPath string
+		title     string
+		state     string
+		want      int
 	}{
+		{
+			name: "internal ID resolves descriptive episode title",
+			rows: []kefw2.ContentItem{
+				{Title: "Other", Path: "airable:/episode/other", ID: "41"},
+				{Title: "Full episode title", Path: "airable:/episode/selected", ID: "42"},
+			},
+			path: "playlists:item/42", id: "42", title: "Short file name", state: kefw2.PlayerStatePlaying, want: 1,
+		},
+		{
+			name: "queue transport identifies source path",
+			rows: []kefw2.ContentItem{
+				playerQueueTestItem("Other", "airable:/episode/other"),
+				playerQueueTestItem("Full episode title", "airable:/episode/selected"),
+			},
+			path: "airable:/episode/selected", mediaPath: "playlists:pq/getitems",
+			title: "Short file name", state: kefw2.PlayerStatePlaying, want: 1,
+		},
 		{
 			name: "internal path takes precedence",
 			rows: []kefw2.ContentItem{
@@ -1056,7 +1075,8 @@ func TestPlayerQueueUIPlayingMarkerFallsBackToUniqueTitle(t *testing.T) {
 			h := newPlayerQueueUIHarness(t, map[string]*playerQueueFake{"a": newPlayerQueueFake(tc.rows...)})
 			h.deliver(t, h.start(playerSpeaker{IPAddress: "a"}, 1))
 			snapshot := statusSnapshot{Player: kefw2.PlayerData{
-				State: tc.state, TrackRoles: kefw2.PlayerTrackRoles{Path: tc.path, Title: tc.title},
+				State: tc.state, TrackRoles: kefw2.PlayerTrackRoles{Path: tc.path, ID: tc.id, Title: tc.title},
+				MediaRoles: kefw2.PlayerMediaRoles{Path: tc.mediaPath},
 			}}
 			h.dispatch(playerScopedMsg{generation: 1, message: watchUpdate{kind: watchSnapshotUpdate, snapshot: snapshot}})
 			if got := h.ui.state().PlayingIndex; got != tc.want {

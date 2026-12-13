@@ -196,7 +196,19 @@ func playerPlaybackStatus(snapshot *statusSnapshot) []string {
 }
 
 func (ui *playerLayoutUI) nowPlayingStatus(m *playerModel) []string {
-	status := playerPlaybackStatus(ui.confirmedSnapshot(m))
+	snapshot := ui.confirmedSnapshot(m)
+	if snapshot != nil && snapshot.Data.Source == kefw2.SourceWiFi && ui.queue != nil {
+		queue := ui.queue.current
+		if queue.Generation == m.generation && queue.Ready && !queue.Busy && !queue.Loading &&
+			!queue.Uncertain && queue.Err == nil && queue.Snapshot != nil {
+			display := playerControlsCopySnapshot(*snapshot)
+			if display.Data.Playback != nil {
+				applyQueueTrack(display.Data.Playback.Track, display.Player, queue.Snapshot.rows)
+			}
+			snapshot = &display
+		}
+	}
+	status := playerPlaybackStatus(snapshot)
 	if m.readErr != nil {
 		age := ""
 		if !m.lastSuccess.IsZero() {
