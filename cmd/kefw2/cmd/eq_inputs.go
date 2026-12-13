@@ -32,8 +32,9 @@ var errEQInputChanged = errors.New("the speaker's input changed")
 
 // inputEQProfile is the EQ profile an input uses. The speaker stores one
 // profile per input and loads it when that input is selected. For the active
-// input the live profile is authoritative: the speaker overwrites the stored
-// copy with it when switching away.
+// input the live profile is authoritative: when switching away, the speaker
+// stores it for that input and for every input with the same KEF Connect
+// profile ID, so those inputs are reported with the live profile too.
 type inputEQProfile struct {
 	Source  kefw2.Source
 	Profile json.RawMessage
@@ -113,7 +114,47 @@ func readInputEQProfilesOnce(ctx context.Context) (kefw2.Source, []inputEQProfil
 		}
 		profiles = append(profiles, profile)
 	}
+	if live := liveInputEQProfile(profiles); live != nil && live.Info.ProfileID != "" {
+		for i := range profiles {
+			if !profiles[i].Live && profiles[i].Info.ProfileID == live.Info.ProfileID {
+				profiles[i].Profile, profiles[i].Info = live.Profile, live.Info
+			}
+		}
+	}
 	return active, profiles, nil
+}
+
+func liveInputEQProfile(profiles []inputEQProfile) *inputEQProfile {
+	for i := range profiles {
+		if profiles[i].Live {
+			return &profiles[i]
+		}
+	}
+	return nil
+}
+
+// checkSharedLiveProfile refuses to store a profile for an inactive input
+// when it has the live profile's KEF Connect ID but different settings: the
+// speaker would replace it with the live EQ when switching away from the
+// active input.
+func checkSharedLiveProfile(active, target kefw2.Source, live, raw json.RawMessage) error {
+	if target == active || live == nil {
+		return nil
+	}
+	var liveInfo, info kefw2.EQProfileV2
+	if err := json.Unmarshal(live, &liveInfo); err != nil {
+		return fmt.Errorf("parsing live EQ profile: %w", err)
+	}
+	if err := json.Unmarshal(raw, &info); err != nil {
+		return fmt.Errorf("parsing %s EQ profile: %w", target, err)
+	}
+	if info.ProfileID == "" || info.ProfileID != liveInfo.ProfileID || sameJSON(raw, live) {
+		return nil
+	}
+	return fmt.Errorf("%s would get KEF Connect profile %q with settings that differ from the live EQ "+
+		"of the active input %s, which uses the same profile; the speaker would overwrite %s with the live EQ "+
+		"when switching away from %s. Select %s first, or apply the profile to %s",
+		target, info.ProfileName, active, target, active, target, active)
 }
 
 func findInputEQProfile(profiles []inputEQProfile, source string) (inputEQProfile, error) {
@@ -256,21 +297,15 @@ func restoreInputEQProfiles(cmd *cobra.Command, path string, sources []string, d
 	if err != nil {
 		return nil, err
 	}
-	inputs := backup.Inputs
-	if len(sources) > 0 {
-		inputs = nil
-		for _, source := range sources {
-			index := slices.IndexFunc(backup.Inputs, func(item eqInputsBackupItem) bool { return item.Source == source })
-			if index < 0 {
-				return nil, fmt.Errorf("EQ backup has no profile for input %q", source)
-			}
-			if !slices.ContainsFunc(inputs, func(item eqInputsBackupItem) bool { return item.Source == source }) {
-				inputs = append(inputs, backup.Inputs[index])
-			}
-		}
+	inputs, err := selectEQBackupInputs(backup, sources)
+	if err != nil {
+		return nil, err
 	}
 	active, current, err := readInputEQProfiles(cmd.Context())
 	if err != nil {
+		return nil, err
+	}
+	if err := checkRestoreConflicts(active, current, inputs); err != nil {
 		return nil, err
 	}
 	results := make([]eqInputRestoreResult, 0, len(inputs))
@@ -304,6 +339,51 @@ func restoreInputEQProfiles(cmd *cobra.Command, path string, sources []string, d
 		results = append(results, result)
 	}
 	return results, nil
+}
+
+// selectEQBackupInputs returns the backup entries for sources, or all
+// entries when no sources are given.
+func selectEQBackupInputs(backup eqInputsBackup, sources []string) ([]eqInputsBackupItem, error) {
+	if len(sources) == 0 {
+		return backup.Inputs, nil
+	}
+	var inputs []eqInputsBackupItem
+	for _, source := range sources {
+		index := slices.IndexFunc(backup.Inputs, func(item eqInputsBackupItem) bool { return item.Source == source })
+		if index < 0 {
+			return nil, fmt.Errorf("EQ backup has no profile for input %q", source)
+		}
+		if !slices.ContainsFunc(inputs, func(item eqInputsBackupItem) bool { return item.Source == source }) {
+			inputs = append(inputs, backup.Inputs[index])
+		}
+	}
+	return inputs, nil
+}
+
+// checkRestoreConflicts refuses a restore before anything is written if an
+// inactive input would be overwritten with the live EQ on switch-away. The
+// live profile after the restore is the backup's profile for the active
+// input if that is restored, otherwise the current live profile.
+func checkRestoreConflicts(active kefw2.Source, current []inputEQProfile, inputs []eqInputsBackupItem) error {
+	var live json.RawMessage
+	if profile := liveInputEQProfile(current); profile != nil {
+		live = profile.Profile
+	}
+	for _, input := range inputs {
+		if input.Source == string(active) {
+			live = input.Profile
+		}
+	}
+	for _, input := range inputs {
+		existing, err := findInputEQProfile(current, input.Source)
+		if err != nil || sameJSON(existing.Profile, input.Profile) {
+			continue // Unavailable or unchanged inputs are not written.
+		}
+		if err := checkSharedLiveProfile(active, kefw2.Source(input.Source), live, input.Profile); err != nil {
+			return fmt.Errorf("not restoring: %w", err)
+		}
+	}
+	return nil
 }
 
 func inputEQSummaries(active kefw2.Source, profiles []inputEQProfile) []inputEQProfileSummary {

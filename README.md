@@ -189,6 +189,10 @@ kefw2 --speaker "Office" config eq_profile restore office-eq.json --source tv
 `load --source` and `restore` change the live EQ for the current input, and the
 stored profile for other inputs, which applies when that input is selected.
 `restore` skips inputs whose profile already matches the backup.
+Inputs that share the live profile's KEF Connect ID are shown, saved and backed
+up with the live EQ, since that is what the speaker stores for them. `load
+--source` and `restore` refuse to give such an input different settings, as
+the speaker would overwrite them when switching away from the current input.
 
 Read or change individual settings of the live EQ without resending the whole
 profile, so changes made in KEF Connect are kept. `get` lists every setting

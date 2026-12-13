@@ -398,6 +398,9 @@ The following operational commands also accept `--json`:
   `inputs` afterwards rather than retrying blindly. Reads are retried and
   writes refused if the speaker's input changes meanwhile; the error names any
   inputs already restored.
+  Inputs sharing the live profile's ID are reported with the live EQ, and
+  writes that would give them different settings for that ID are refused
+  before anything is written, because the speaker would overwrite them.
   `get` and `set` read and change single settings of the live EQ, keeping the
   rest of the profile (including edits made in KEF Connect). Run `get` for the
   setting names, ranges and options; `set` validates every value before writing

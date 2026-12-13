@@ -5,6 +5,7 @@ package cmd
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -132,6 +133,10 @@ func TestEQSettingRangeValues(t *testing.T) {
 	if len(treble) != 25 || treble[0] != "-3" || treble[13] != "0.25" || treble[24] != "3" {
 		t.Errorf("treble values = %v", treble)
 	}
+	if got := eqSettingRangeValues(&kefw2.EQSettingRange{Min: 0, Max: 1.1, Step: 0.3}); !reflect.DeepEqual(got,
+		[]string{"0", "0.3", "0.6", "0.9"}) {
+		t.Errorf("unaligned range values = %v, want only values within the range", got)
+	}
 	for _, r := range []*kefw2.EQSettingRange{{Min: 0, Max: 100}, {Min: 0, Max: 1000, Step: 1}} {
 		if got := eqSettingRangeValues(r); !reflect.DeepEqual(got, []string{formatEQSettingValue(r.Min), formatEQSettingValue(r.Max)}) {
 			t.Errorf("range %+v = %v, want only its bounds", r, got)
@@ -144,5 +149,34 @@ func TestEQProfileSetNumberErrorShowsRange(t *testing.T) {
 	_, stderr, err := runCLI(t, home, config, "config", "eq_profile", "set", "trebleAmount=")
 	if err == nil || !strings.Contains(stderr, "a number from -3 to 3 in steps of 0.25") {
 		t.Errorf("err = %v, stderr = %q", err, stderr)
+	}
+}
+
+func TestEQSettingCompletion(t *testing.T) {
+	_, home, config := newEQSettingsFixture(t)
+	complete := func(args ...string) []string {
+		t.Helper()
+		stdout, stderr, err := runCLI(t, home, config, append([]string{"__complete", "config", "eq_profile"}, args...)...)
+		if err != nil {
+			t.Fatalf("completion %v: %v; stderr=%q", args, err, stderr)
+		}
+		var values []string
+		for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
+			if !strings.HasPrefix(line, ":") {
+				values = append(values, line)
+			}
+		}
+		return values
+	}
+	// get reads any setting; set only offers settings that can be changed.
+	if got := complete("get", ""); !slices.Contains(got, "isCalibrated") || !slices.Contains(got, "trebleAmount") {
+		t.Errorf("get completions = %v, want read-only settings included", got)
+	}
+	if got := complete("set", ""); slices.Contains(got, "isCalibrated=") || !slices.Contains(got, "trebleAmount=") {
+		t.Errorf("set completions = %v, want only modifiable settings", got)
+	}
+	if got := complete("set", "subwooferCount="); !reflect.DeepEqual(got,
+		[]string{"subwooferCount=0", "subwooferCount=1", "subwooferCount=2"}) {
+		t.Errorf("value completions = %v", got)
 	}
 }

@@ -330,6 +330,11 @@ func loadSavedEQProfile(cmd *cobra.Command, name string) (savedEQProfile, kefw2.
 	if _, err := findInputEQProfile(profiles, target); err != nil {
 		return doc, "", false, err
 	}
+	if profile := liveInputEQProfile(profiles); profile != nil {
+		if err := checkSharedLiveProfile(active, kefw2.Source(target), profile.Profile, doc.Profile); err != nil {
+			return doc, "", false, err
+		}
+	}
 	live, err := writeInputEQProfile(ctx, active, kefw2.Source(target), doc.Profile)
 	if err != nil {
 		return doc, "", false, fmt.Errorf("loading EQ profile: %w", err)

@@ -21,6 +21,7 @@ const (
 	eqSettingCompletionTimeout = 2 * time.Second
 	// Ranges with more steps than this are completed with their bounds only.
 	maxEQSettingCompletionValues = 200
+	eqSettingStepTolerance       = 1e-9
 )
 
 type eqSettingChange struct {
@@ -228,17 +229,29 @@ func eqSettingRangeValues(r *kefw2.EQSettingRange) []string {
 	}
 	steps := math.Inf(1)
 	if r.Step > 0 {
-		steps = math.Round((r.Max - r.Min) / r.Step)
+		// Round down, so a range that does not end on a step (0..1.1 step
+		// 0.3) stops at the last value inside it.
+		steps = math.Floor((r.Max-r.Min)/r.Step + eqSettingStepTolerance)
 	}
 	if steps > maxEQSettingCompletionValues {
 		return []string{formatEQSettingValue(r.Min), formatEQSettingValue(r.Max)}
 	}
+	scale := math.Pow10(max(decimalPlaces(r.Min), decimalPlaces(r.Step)))
 	values := make([]string, 0, int(steps)+1)
 	for i := 0.0; i <= steps; i++ {
-		// Multiply rather than accumulate so 0.25 steps do not drift.
-		values = append(values, formatEQSettingValue(r.Min+i*r.Step))
+		// Multiply rather than accumulate, and round to the precision of the
+		// range, so float errors do not show up as 0.8999999999999999.
+		values = append(values, formatEQSettingValue(math.Round((r.Min+i*r.Step)*scale)/scale))
 	}
 	return values
+}
+
+func decimalPlaces(v float64) int {
+	_, fraction, found := strings.Cut(strconv.FormatFloat(v, 'f', -1, 64), ".")
+	if !found {
+		return 0
+	}
+	return len(fraction)
 }
 
 func sameEQSettingValue(current, requested any) bool {
@@ -275,7 +288,7 @@ func eqSettingConstraints(setting kefw2.EQSetting) string {
 	return ""
 }
 
-func completionEQSettings() []kefw2.EQSetting {
+func completionEQSettings(modifiableOnly bool) []kefw2.EQSetting {
 	if currentSpeaker == nil || currentSpeaker.IPAddress == "" {
 		return nil
 	}
@@ -285,6 +298,9 @@ func completionEQSettings() []kefw2.EQSetting {
 	if err != nil {
 		return nil
 	}
+	if !modifiableOnly {
+		return settings
+	}
 	return slices.DeleteFunc(settings, func(setting kefw2.EQSetting) bool { return !setting.Modifiable })
 }
 
@@ -293,14 +309,14 @@ func eqSettingNameCompletion(_ *cobra.Command, args []string, _ string) ([]strin
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 	names := []string{}
-	for _, setting := range completionEQSettings() {
+	for _, setting := range completionEQSettings(false) {
 		names = append(names, setting.Name)
 	}
 	return names, cobra.ShellCompDirectiveNoFileComp
 }
 
 func eqSettingAssignmentCompletion(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	settings := completionEQSettings()
+	settings := completionEQSettings(true)
 	name, _, hasValue := strings.Cut(toComplete, "=")
 	if !hasValue {
 		completions := []string{}

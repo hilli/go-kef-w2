@@ -46,8 +46,9 @@ func TestEQProfileSaveSelectsInputProfile(t *testing.T) {
 	rows["tv"] = inputEQProfileJSON("Music", "m-id", 1)
 	f, home, config := newInputEQFixture(t, rows)
 
-	// The active input's live profile wins over its stale stored copy and
-	// over other inputs that store the same profile.
+	// The active input's live profile wins over its stale stored copy, and
+	// inputs sharing its profile ID report it too: the speaker stores the
+	// live EQ for them when switching away.
 	stdout, stderr, err := runCLI(t, home, config, "config", "eq_profile", "save", "M", "--profile", "music", "--json")
 	settingsData(t, stdout, stderr, err, false)
 	stdout, stderr, err = runCLI(t, home, config, "config", "eq_profile", "save", "T", "--source", "tv", "--json")
@@ -58,7 +59,7 @@ func TestEQProfileSaveSelectsInputProfile(t *testing.T) {
 	for name, want := range map[string]struct {
 		source string
 		treble float64
-	}{"M": {"wifi", 2}, "T": {"tv", 1}} {
+	}{"M": {"wifi", 2}, "T": {"tv", 2}} {
 		doc, err := readSavedEQProfile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -192,7 +193,11 @@ func setFixtureSource(f *cliFixture, source string) {
 }
 
 func TestEQProfileBackupRereadsWhenInputChanges(t *testing.T) {
-	f, home, config := newInputEQFixture(t, defaultInputEQRows())
+	// wifi stores a profile with its own ID, so it does not follow the live EQ
+	// once tv is active.
+	rows := defaultInputEQRows()
+	rows["wifi"] = inputEQProfileJSON("Other", "o-id", 1)
+	f, home, config := newInputEQFixture(t, rows)
 	// Switch from wifi to tv right after the first live-profile read.
 	switched := false
 	f.onRequest = func(f *cliFixture, r *http.Request) {
@@ -268,5 +273,61 @@ func TestEQProfileRestoreStopsWhenInputChanges(t *testing.T) {
 	posts := f.postRequests()
 	if len(posts) != 1 || posts[0].Path != "settings:/kef/dedicatedEqProfiles/usb" {
 		t.Errorf("writes = %+v, want only the usb row before the input changed", posts)
+	}
+}
+
+func TestEQProfileRefusesWritesOverriddenByLiveProfile(t *testing.T) {
+	// wifi is active with the live profile Music (m-id, treble 2).
+	f, home, config := newInputEQFixture(t, defaultInputEQRows())
+	doc := savedEQProfile{Version: eqProfileDocumentVersion, Name: "Old Music", CapturedAt: sampleEQProfileTime(),
+		ProfileName: "Music", Profile: json.RawMessage(inputEQProfileJSON("Music", "m-id", 0))}
+	if err := writeSavedEQProfile(doc, false); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, err := runCLI(t, home, config, "config", "eq_profile", "load", "Old Music", "--source", "usb", "--json")
+	if err == nil || !strings.Contains(stderr, "overwrite usb with the live EQ") {
+		t.Errorf("load: err = %v, stderr = %q", err, stderr)
+	}
+
+	backupPath := filepath.Join(home, "eq-backup.json")
+	stdout, stderr, err := runCLI(t, home, config, "config", "eq_profile", "backup", backupPath, "--json")
+	settingsData(t, stdout, stderr, err, false)
+	backup, err := readEQInputsBackup(backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editBackup := func(trebles map[string]float64) {
+		t.Helper()
+		for i, input := range backup.Inputs {
+			if treble, ok := trebles[input.Source]; ok {
+				backup.Inputs[i].ProfileName = "Music"
+				backup.Inputs[i].Profile = json.RawMessage(inputEQProfileJSON("Music", "m-id", treble))
+			}
+		}
+		data, err := json.Marshal(backup)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(backupPath, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	editBackup(map[string]float64{"tv": 0})
+	_, stderr, err = runCLI(t, home, config, "config", "eq_profile", "restore", backupPath, "--source", "tv", "--json")
+	if err == nil || !strings.Contains(stderr, "overwrite tv with the live EQ") {
+		t.Errorf("restore --source tv: err = %v, stderr = %q", err, stderr)
+	}
+	if posts := f.postRequests(); len(posts) != 0 {
+		t.Fatalf("refused writes reached the speaker: %+v", posts)
+	}
+
+	// Restoring the active input too makes its backup profile the live one,
+	// so inputs sharing it with the same settings are fine.
+	editBackup(map[string]float64{"tv": 5, "wifi": 5})
+	stdout, stderr, err = runCLI(t, home, config, "config", "eq_profile", "restore", backupPath, "--json")
+	settingsData(t, stdout, stderr, err, false)
+	if posts := f.postRequests(); len(posts) != 2 {
+		t.Errorf("restore writes = %+v, want tv row and live wifi profile", posts)
 	}
 }
