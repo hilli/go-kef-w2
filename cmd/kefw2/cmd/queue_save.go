@@ -153,7 +153,8 @@ func (t SavedTrack) toContentItem() kefw2.ContentItem {
 	}
 	primary := t.Resource.mediaResource()
 	primary.Duration = t.Duration
-	resources := []kefw2.MediaResource{primary}
+	resources := make([]kefw2.MediaResource, 0, 1+len(t.Alternatives))
+	resources = append(resources, primary)
 	for _, alternative := range t.Alternatives {
 		resources = append(resources, alternative.mediaResource())
 	}
