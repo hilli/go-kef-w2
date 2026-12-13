@@ -170,6 +170,8 @@ func (ui *playerLayoutUI) paletteCommands(m *playerModel) []playerPaletteCommand
 		ui.focus.Set(pane)
 	}
 	add("settings", "Settings: open", "Ctrl+,", true, "", ui.openSettings)
+	add("eq", "Equalizer: adjust the active input", "E", ui.eq != nil,
+		"EQ controls are unavailable.", func() { ui.openEQ(m) })
 	add("speaker", "Speaker: choose", "S", true, "", m.openSpeakerChooser)
 	add("input", "Input: choose", "s", ui.controls != nil, "No speaker controls available.", ui.openSource)
 	epoch, ready, current := ui.sourceNavStatus(m)

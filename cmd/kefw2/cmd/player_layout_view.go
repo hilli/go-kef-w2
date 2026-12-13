@@ -253,6 +253,7 @@ func (ui *playerLayoutUI) view(m *playerModel) tea.View {
 			"Queue: Ctrl+k up · Ctrl+j down · Enter play · Del remove\n" +
 			"Queue recovery: r reload · review order · a acknowledge\n" +
 			"Settings: Ctrl+, or click Settings · speaker/input, library, layout\n" +
+			"E: equalizer · arrows adjust · a apply · Esc discard/close\n" +
 			"Commands: Ctrl+Shift+P (enhanced terminals) · Ctrl+P fallback\n" +
 			"Discover: e queue podcast/UPnP · b/Backspace back\n" +
 			"UPnP: u use server · I build/refresh index · x cancel indexing\n" +
@@ -274,6 +275,10 @@ func (ui *playerLayoutUI) view(m *playerModel) tea.View {
 	if ui.palette {
 		content = bloom.Overlay(content, playerModalLayer("command-palette", ui.paletteView(m)).
 			Size(min(72, m.width-2), min(15, m.height-2)))
+	}
+	if ui.eq != nil && ui.eq.opened {
+		content = bloom.Overlay(content, playerModalLayer("eq", ui.eqView(m)).
+			Size(min(76, m.width-2), min(22, m.height-2)))
 	}
 	if ui.sourceOpen && ui.controls != nil && ui.sourceEpoch == ui.controls.State().epoch {
 		content = bloom.Overlay(content, playerModalLayer("source-chooser", ui.sourceChooser(m)))

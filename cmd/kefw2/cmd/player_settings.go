@@ -55,6 +55,7 @@ func (ui *playerLayoutUI) settingChoices() []playerSetting {
 		{"UPnP library", "Enter", ui.discovery != nil},
 		{"Pane arrangement", "p", true},
 		{fmt.Sprintf("Reduced motion: %t", ui.reduced), "Enter", true},
+		{"Equalizer", "E", ui.eq != nil},
 	}
 }
 
@@ -79,6 +80,8 @@ func (ui *playerLayoutUI) activateSetting(m *playerModel, index int) {
 		ui.focus.Push("pane-menu")
 	case 4:
 		ui.reduced = !ui.reduced
+	case 5:
+		ui.openEQ(m)
 	}
 }
 

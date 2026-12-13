@@ -421,6 +421,7 @@ select it in the queue and press Enter; enqueueing alone does not start playback
 | Search / details | `/` to search; Enter submits or opens/plays supported results; `i` opens details |
 | Queue | `Q` focuses queue; queue focus: `Ctrl+k` / `Ctrl+j` move row |
 | Settings | Click Settings or `Ctrl+,` where supported; arrows/Tab select, Enter opens/toggles, Esc returns/closes |
+| Equalizer | `E`, Settings → Equalizer or Commands; arrows adjust drafts, `a` applies, `r` reloads, Esc cancels |
 | Command palette | `Ctrl+Shift+P`, or `Ctrl+P` fallback; type to fuzzy-filter actions, arrows select, Enter runs, Esc closes |
 | Panes | `p` opens Move, Resize, Zoom and Reset; `z` toggles zoom on the focused pane |
 | Full-screen Now Playing | `n` expands cover art and details; `n` or Esc returns |
@@ -444,10 +445,20 @@ and `a` to acknowledge it after reviewing the refreshed result. Moves check
 for intervening changes but cannot guarantee atomicity against another controller.
 
 Settings consolidates speaker/input selection, UPnP server and index management,
-pane arrangement and reduced motion. Index progress/errors remain visible in
+pane arrangement, reduced motion and EQ. Index progress/errors remain visible in
 Discover; the dialog offers reload, retry/refresh and cancel. Closing it does
 not cancel indexing. The existing `S`, `s`, `p` and UPnP `u`/`I`/`x` shortcuts
 remain available outside text fields and dialogs.
+
+The **Equalizer** dialog (`E`) adjusts the selected speaker's active input:
+treble, bass extension, balance, desk/wall compensation and levels, phase
+correction, and subwoofer output/gain where supported. Keyboard controls and
+mouse sliders use the speaker's own ranges and steps. Edits remain drafts until
+**Apply**, which sends only changed fields and confirms the result by reading
+back. **Reload** discards drafts; **Cancel** discards unapplied edits but cannot
+undo writes already sent. Input changes, stale status and uncertain writes
+require reloading rather than automatic retries. Advanced crossovers,
+calibration and profile identifiers stay out of this dialog.
 
 The command palette also opens from **Commands** in the header. It lists player
 actions and settings with their shortcuts, and explains disabled actions.

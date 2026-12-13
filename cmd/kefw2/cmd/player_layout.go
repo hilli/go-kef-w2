@@ -72,6 +72,7 @@ type playerLayoutUI struct {
 	queue               *playerQueueUI
 	discovery           *playerDiscoveryUI
 	controls            *playerControlsUI
+	eq                  *playerEQUI
 	controlGeneration   uint64
 	hasControlSession   bool
 	controlReason       string
@@ -109,6 +110,7 @@ type playerPaneDragTarget struct {
 
 func (ui *playerLayoutUI) pointerModal(m *playerModel) bool {
 	return m.chooserOpen || ui.menu || ui.help || ui.settings || ui.palette || ui.sourceOpen || ui.queueClear != nil ||
+		(ui.eq != nil && ui.eq.opened) ||
 		(ui.discovery != nil && ui.discovery.presentation().confirmation != nil)
 }
 
@@ -143,6 +145,7 @@ func newPlayerLayoutUI(layout, configPath string) *playerLayoutUI {
 
 func (ui *playerLayoutUI) extension() playerExtension {
 	return playerExtension{update: ui.update, reset: func(*playerModel) {
+		ui.closeEQ()
 		ui.closeQueueClear()
 		ui.queueIndex = 0
 		ui.search.Blur()
@@ -297,6 +300,9 @@ func (ui *playerLayoutUI) key(m *playerModel, key tea.KeyPressMsg) bool {
 		}
 		return true
 	}
+	if ui.eq != nil && ui.eq.opened {
+		return ui.eqKey(m, key)
+	}
 	if ui.palette {
 		return ui.paletteKey(m, key)
 	}
@@ -416,6 +422,10 @@ func (ui *playerLayoutUI) key(m *playerModel, key tea.KeyPressMsg) bool {
 				ui.focus.Set(ui.pane)
 			}
 		}
+		return true
+	}
+	if key.String() == "E" && ui.eq != nil {
+		ui.openEQ(m)
 		return true
 	}
 	if key.String() == playerNowPlayingKey || (key.Code == tea.KeyEnter && ui.focus.Is(playerNowPlayingToggle)) {

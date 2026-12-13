@@ -259,8 +259,26 @@ remain available while queue edits are paused.
 
 Click Settings or press `Ctrl+,` where supported to open the settings dialog.
 Arrows/Tab select; Enter opens/toggles; Esc returns/closes. Settings groups
-speaker/input selection, UPnP library, pane arrangement and reduced motion.
+speaker/input selection, UPnP library, pane arrangement, reduced motion and EQ.
 Existing `S`, `s`, `p` and UPnP `u`/`I`/`x` shortcuts remain available outside dialogs.
+
+Press uppercase `E`, choose Settings → Equalizer, or use the Equalizer command
+to edit EQ for the selected speaker's active input in either layout (including
+full-screen Now Playing). Controls cover treble, bass extension, balance, desk
+and wall compensation/levels, phase correction, and subwoofer output/gain,
+when reported by the speaker. Expert crossovers, calibration and profile IDs
+are deliberately excluded. Read-only or parent-disabled controls are dimmed;
+ranges, steps and bass options come from the speaker, not hardcoded model limits.
+
+Up/Down or Tab selects a control; Left/Right or `-`/`+` adjusts it, and
+Enter/Space toggles switches or cycles options. Click buttons or click/drag
+numeric sliders with the mouse. Changes are drafts: `a` or **Apply** sends only
+changed settings and reads them back for confirmation; Esc/**Cancel** discards
+unapplied edits. Cancel cannot undo writes already sent by Apply. `r`/**Reload**
+discards drafts and rereads the active input. Stale status, input/speaker changes,
+conflicts or uncertain writes require reloading rather than automatic retries.
+EQ requires a connected, powered-on speaker; these edits do not switch inputs
+or load a different saved EQ profile.
 
 `Ctrl+Shift+P` opens the command palette when the terminal reports Shift
 distinctly; `Ctrl+P` is the fallback for terminals/multiplexers that cannot.

@@ -131,10 +131,12 @@ func runPlayer(cmd *cobra.Command, _ []string) error {
 	model.ui.controls = newPlayerControlsUI()
 	model.ui.discovery = newPlayerDiscoveryUI()
 	model.ui.queue = newPlayerQueueUI()
+	model.ui.eq = newPlayerEQUI()
 	model.addExtension(model.ui.extension())
 	model.addExtension(model.ui.controls.extension())
 	model.addExtension(model.ui.discovery.extension())
 	model.addExtension(model.ui.queue.extension())
+	model.addExtension(model.ui.eq.extension())
 	program := tea.NewProgram(model, tea.WithContext(ctx), tea.WithInput(cmd.InOrStdin()),
 		tea.WithOutput(cmd.OutOrStdout()), tea.WithoutSignalHandler(),
 		tea.WithImageProtocol(playerImageProtocols[protocolName]))
