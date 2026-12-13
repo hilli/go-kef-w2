@@ -55,6 +55,8 @@ type SavedTrack struct {
 	Service  SavedTrackService  `yaml:"service,omitempty"`
 	Context  *kefw2.Context     `yaml:"context,omitempty"`
 	Resource SavedTrackResource `yaml:"resource"`
+	// Alternatives are the item's further stream resources, in order.
+	Alternatives []SavedTrackResource `yaml:"alternatives,omitempty"`
 }
 
 // SavedTrackService contains the streaming service's playback metadata.
@@ -73,6 +75,21 @@ type SavedTrackResource struct {
 	MimeType        string `yaml:"mimetype"`
 	BitRate         int    `yaml:"bitrate,omitempty"`
 	SampleFrequency int    `yaml:"samplefreq,omitempty"`
+	Duration        int    `yaml:"duration,omitempty"` // alternatives only; see SavedTrack.Duration
+}
+
+func savedTrackResource(res kefw2.MediaResource) SavedTrackResource {
+	return SavedTrackResource{
+		URI: res.URI, MimeType: res.MimeType, BitRate: res.BitRate,
+		SampleFrequency: res.SampleFrequency, Duration: res.Duration,
+	}
+}
+
+func (r SavedTrackResource) mediaResource() kefw2.MediaResource {
+	return kefw2.MediaResource{
+		URI: r.URI, MimeType: r.MimeType, BitRate: r.BitRate,
+		SampleFrequency: r.SampleFrequency, Duration: r.Duration,
+	}
 }
 
 // toSavedTrack converts a ContentItem to a SavedTrack.
@@ -109,15 +126,14 @@ func toSavedTrack(item kefw2.ContentItem) SavedTrack {
 			MaximumRetryCount:      meta.MaximumRetryCount,
 		}
 
-		if len(item.MediaData.Resources) > 0 {
-			res := item.MediaData.Resources[0]
-			track.Duration = res.Duration
-			track.Resource = SavedTrackResource{
-				URI:             res.URI,
-				MimeType:        res.MimeType,
-				BitRate:         res.BitRate,
-				SampleFrequency: res.SampleFrequency,
+		for i, res := range item.MediaData.Resources {
+			if i == 0 {
+				track.Duration = res.Duration
+				track.Resource = savedTrackResource(res)
+				track.Resource.Duration = 0
+				continue
 			}
+			track.Alternatives = append(track.Alternatives, savedTrackResource(res))
 		}
 	}
 
@@ -134,6 +150,12 @@ func (t SavedTrack) toContentItem() kefw2.ContentItem {
 	if t.Context != nil {
 		copied := *t.Context
 		itemContext = &copied
+	}
+	primary := t.Resource.mediaResource()
+	primary.Duration = t.Duration
+	resources := []kefw2.MediaResource{primary}
+	for _, alternative := range t.Alternatives {
+		resources = append(resources, alternative.mediaResource())
 	}
 	return kefw2.ContentItem{
 		Title:   t.Title,
@@ -153,15 +175,7 @@ func (t SavedTrack) toContentItem() kefw2.ContentItem {
 				PrePlayPath:            t.Service.PrePlayPath,
 				MaximumRetryCount:      t.Service.MaximumRetryCount,
 			},
-			Resources: []kefw2.MediaResource{
-				{
-					URI:             t.Resource.URI,
-					MimeType:        t.Resource.MimeType,
-					BitRate:         t.Resource.BitRate,
-					Duration:        t.Duration,
-					SampleFrequency: t.Resource.SampleFrequency,
-				},
-			},
+			Resources: resources,
 		},
 	}
 }

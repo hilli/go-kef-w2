@@ -288,7 +288,10 @@ func TestPlayerRadioQueueRestoresPodcastServiceMetadata(t *testing.T) {
 				Album: "Show", ServiceID: "airablePodcasts", PrePlayPath: "airable:/preplay",
 				ContentPlayContextPath: "airable:/context", MaximumRetryCount: 3,
 			},
-			Resources: []kefw2.MediaResource{{URI: "https://cdn.example/episode.mp3", MimeType: "audio/mpeg"}},
+			Resources: []kefw2.MediaResource{
+				{URI: "https://cdn.example/episode.mp3", MimeType: "audio/mpeg", Duration: 60000},
+				{URI: "https://cdn.example/episode.aac", MimeType: "audio/aac", BitRate: 64, Duration: 60000},
+			},
 		},
 	}
 	queue := &playerRadioTestQueue{rows: []kefw2.ContentItem{episode}}
