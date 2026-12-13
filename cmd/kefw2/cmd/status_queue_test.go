@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -169,5 +170,47 @@ func TestStatusQueueMetadataPreservesReportedValues(t *testing.T) {
 	applyQueueTrack(track, pd, rows)
 	if track.Title != pd.TrackRoles.Title {
 		t.Fatal("stopped playback acquired an unrelated queue title")
+	}
+}
+
+func TestStatusWatchReusesQueueLookupForSameTrack(t *testing.T) {
+	fixture, speaker := newCLIFixture(t)
+	playing := func(id, title string) string {
+		return `[{"state":"playing","trackRoles":{"path":"playlists:item/` + id + `","title":"` + title + `"},` +
+			`"mediaRoles":{"path":"playlists:pq/getitems"}}]`
+	}
+	fixture.data["player:player/data"] = playing("42", "Forsvar1")
+	queue, err := json.Marshal(kefw2.RowsResponse{RowsCount: 2, Rows: statusQueueTestRows()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.rows["playlists:pq/getitems"] = string(queue)
+	queueReads := 0
+	fixture.onRequest = func(_ *cliFixture, r *http.Request) {
+		if r.URL.Query().Get("path") == "playlists:pq/getitems" {
+			queueReads++
+		}
+	}
+	reader := &displayStatusReader{speaker: &speaker}
+	var titles []string
+	read := func() {
+		t.Helper()
+		snapshot, err := reader.read(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		titles = append(titles, snapshot.Data.Playback.Track.Title)
+	}
+	read()
+	read()
+	if queueReads != 1 || titles[0] != titles[1] || titles[0] == "Forsvar1" {
+		t.Fatalf("same track: queue reads=%d titles=%q", queueReads, titles)
+	}
+	fixture.mu.Lock()
+	fixture.data["player:player/data"] = playing("7", "Other")
+	fixture.mu.Unlock()
+	read()
+	if queueReads != 2 {
+		t.Fatalf("track change did not re-resolve the queue: reads=%d", queueReads)
 	}
 }

@@ -4,6 +4,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -115,4 +116,40 @@ func readDisplayStatus(ctx context.Context, speaker *kefw2.KEFSpeaker) (statusSn
 		err = resolveStatusQueueTrack(ctx, speaker, snapshot.Player, snapshot.Data.Playback.Track)
 	}
 	return snapshot, err
+}
+
+// displayStatusReader serves watch refreshes. Play-time events arrive every
+// second, so it reuses the queue lookup until the playing track changes
+// instead of reading the whole queue each time.
+type displayStatusReader struct {
+	speaker  *kefw2.KEFSpeaker
+	key      string
+	resolved trackStatus
+}
+
+func (r *displayStatusReader) read(ctx context.Context) (statusSnapshot, error) {
+	snapshot, err := readStatus(ctx, r.speaker)
+	if err != nil || snapshot.Data.Source != kefw2.SourceWiFi || snapshot.Data.Playback == nil {
+		return snapshot, err
+	}
+	track := snapshot.Data.Playback.Track
+	if track == nil || !playingQueueTrack(snapshot.Player) {
+		return snapshot, nil
+	}
+	key, keyErr := json.Marshal(struct {
+		Roles kefw2.PlayerTrackRoles
+		Track trackStatus
+	}{snapshot.Player.TrackRoles, *track})
+	if keyErr == nil && r.key == string(key) {
+		*track = r.resolved
+		return snapshot, nil
+	}
+	r.key = ""
+	if err := resolveStatusQueueTrack(ctx, r.speaker, snapshot.Player, track); err != nil {
+		return snapshot, err
+	}
+	if keyErr == nil {
+		r.key, r.resolved = string(key), *track
+	}
+	return snapshot, nil
 }
