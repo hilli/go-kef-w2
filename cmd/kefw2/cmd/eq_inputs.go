@@ -40,6 +40,9 @@ type inputEQProfile struct {
 	Profile json.RawMessage
 	Info    kefw2.EQProfileV2
 	Live    bool
+	// Stored is the row the speaker stores for the input, before the live
+	// profile is substituted for inputs that share its ID.
+	Stored json.RawMessage
 }
 
 type inputEQProfileSummary struct {
@@ -102,7 +105,7 @@ func readInputEQProfilesOnce(ctx context.Context) (kefw2.Source, []inputEQProfil
 	}
 	profiles := make([]inputEQProfile, 0, len(rows))
 	for _, row := range rows {
-		profile := inputEQProfile{Source: row.Source, Profile: row.Profile}
+		profile := inputEQProfile{Source: row.Source, Profile: row.Profile, Stored: row.Profile}
 		if row.Source == active {
 			if profile.Profile, err = currentSpeaker.GetEQProfileV2Raw(ctx); err != nil {
 				return "", nil, fmt.Errorf("getting EQ profile: %w", err)
@@ -305,7 +308,8 @@ func restoreInputEQProfiles(cmd *cobra.Command, path string, sources []string, d
 	if err != nil {
 		return nil, err
 	}
-	if err := checkRestoreConflicts(active, current, inputs); err != nil {
+	live := plannedLiveEQProfile(active, current, inputs)
+	if err := checkRestoreConflicts(active, current, inputs, live); err != nil {
 		return nil, err
 	}
 	results := make([]eqInputRestoreResult, 0, len(inputs))
@@ -316,7 +320,7 @@ func restoreInputEQProfiles(cmd *cobra.Command, path string, sources []string, d
 		switch {
 		case err != nil:
 			result.Status, result.Live = "unavailable", false
-		case sameJSON(existing.Profile, input.Profile):
+		case sameJSON(restoreBaseline(existing, live), input.Profile):
 			result.Status = "unchanged"
 		case dryRun:
 			result.Status = "would_restore"
@@ -360,11 +364,10 @@ func selectEQBackupInputs(backup eqInputsBackup, sources []string) ([]eqInputsBa
 	return inputs, nil
 }
 
-// checkRestoreConflicts refuses a restore before anything is written if an
-// inactive input would be overwritten with the live EQ on switch-away. The
-// live profile after the restore is the backup's profile for the active
-// input if that is restored, otherwise the current live profile.
-func checkRestoreConflicts(active kefw2.Source, current []inputEQProfile, inputs []eqInputsBackupItem) error {
+// plannedLiveEQProfile returns the live profile after a restore: the
+// backup's profile for the active input if that is restored, otherwise the
+// current live profile.
+func plannedLiveEQProfile(active kefw2.Source, current []inputEQProfile, inputs []eqInputsBackupItem) json.RawMessage {
 	var live json.RawMessage
 	if profile := liveInputEQProfile(current); profile != nil {
 		live = profile.Profile
@@ -374,9 +377,31 @@ func checkRestoreConflicts(active kefw2.Source, current []inputEQProfile, inputs
 			live = input.Profile
 		}
 	}
+	return live
+}
+
+// restoreBaseline is the profile an input ends up with if the restore does
+// not write it: the live profile for the active input; for an inactive input
+// its stored row, or the planned live profile if the row shares its ID,
+// because the speaker stores the live EQ for it on switch-away.
+func restoreBaseline(existing inputEQProfile, live json.RawMessage) json.RawMessage {
+	if existing.Live || live == nil {
+		return existing.Profile
+	}
+	var stored, planned kefw2.EQProfileV2
+	if json.Unmarshal(existing.Stored, &stored) == nil && json.Unmarshal(live, &planned) == nil &&
+		stored.ProfileID != "" && stored.ProfileID == planned.ProfileID {
+		return live
+	}
+	return existing.Stored
+}
+
+// checkRestoreConflicts refuses a restore before anything is written if an
+// inactive input would be overwritten with the planned live EQ on switch-away.
+func checkRestoreConflicts(active kefw2.Source, current []inputEQProfile, inputs []eqInputsBackupItem, live json.RawMessage) error {
 	for _, input := range inputs {
 		existing, err := findInputEQProfile(current, input.Source)
-		if err != nil || sameJSON(existing.Profile, input.Profile) {
+		if err != nil || sameJSON(restoreBaseline(existing, live), input.Profile) {
 			continue // Unavailable or unchanged inputs are not written.
 		}
 		if err := checkSharedLiveProfile(active, kefw2.Source(input.Source), live, input.Profile); err != nil {

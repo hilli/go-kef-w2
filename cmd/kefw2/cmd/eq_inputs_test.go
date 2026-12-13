@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -329,5 +330,46 @@ func TestEQProfileRefusesWritesOverriddenByLiveProfile(t *testing.T) {
 	settingsData(t, stdout, stderr, err, false)
 	if posts := f.postRequests(); len(posts) != 2 {
 		t.Errorf("restore writes = %+v, want tv row and live wifi profile", posts)
+	}
+}
+
+func TestEQProfileRestoreWritesInputLeavingTheLiveProfile(t *testing.T) {
+	// wifi is live with Music (m-id, treble 2); tv stores an older Music copy
+	// (treble 1), which is reported as the live EQ while it shares the ID.
+	rows := defaultInputEQRows()
+	rows["tv"] = inputEQProfileJSON("Music", "m-id", 1)
+	f, home, config := newInputEQFixture(t, rows)
+	backupPath := filepath.Join(home, "eq-backup.json")
+	stdout, stderr, err := runCLI(t, home, config, "config", "eq_profile", "backup", backupPath, "--json")
+	settingsData(t, stdout, stderr, err, false)
+	backup, err := readEQInputsBackup(backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Restore tv as Music treble 2 and give wifi another profile. tv then no
+	// longer follows the live EQ, so its stored treble 1 must be replaced.
+	for i, input := range backup.Inputs {
+		if input.Source == "wifi" {
+			backup.Inputs[i].ProfileName = "Other"
+			backup.Inputs[i].Profile = json.RawMessage(inputEQProfileJSON("Other", "o-id", 3))
+		}
+	}
+	data, err := json.Marshal(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(backupPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, stderr, err = runCLI(t, home, config, "config", "eq_profile", "restore", backupPath, "--json")
+	settingsData(t, stdout, stderr, err, false)
+	posts := f.postRequests()
+	paths := make([]string, 0, len(posts))
+	for _, post := range posts {
+		paths = append(paths, post.Path)
+	}
+	if !slices.Contains(paths, "settings:/kef/dedicatedEqProfiles/tv") || !slices.Contains(paths, "kef:eqProfile/v2") {
+		t.Errorf("restore writes = %v, want the tv row and the live wifi profile", paths)
 	}
 }
