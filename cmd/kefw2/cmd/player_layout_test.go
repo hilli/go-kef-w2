@@ -610,7 +610,7 @@ func TestPlayerQueueRecoverySeparatesAndHighlightsAvailableActions(t *testing.T)
 			if playerSameColor(review.Style.Bg, playerSuccessColor) != reviewReady {
 				t.Fatal("Review OK highlight does not match readback availability")
 			}
-			for _, id := range []string{"queue-play", "queue-shuffle", "queue-repeat"} {
+			for _, id := range []bloom.ID{"queue-play", "queue-shuffle", "queue-repeat"} {
 				if !playerSameColor(playerNodeCells(t, m, id)[0].Style.Fg, playerMutedColor) {
 					t.Fatalf("disabled %s is not dimmed", id)
 				}
@@ -622,7 +622,7 @@ func TestPlayerQueueRecoverySeparatesAndHighlightsAvailableActions(t *testing.T)
 				playerSameColor(playerNodeCells(t, m, "queue-review")[0].Style.Bg, playerSuccessColor) {
 				t.Fatal("busy recovery actions remain highlighted")
 			}
-			for _, id := range []string{"queue-reload", "queue-review"} {
+			for _, id := range []bloom.ID{"queue-reload", "queue-review"} {
 				command, _ := m.ui.root.Click(id)
 				if messages := playerLayoutTestMessages(command); len(messages) != 0 {
 					t.Fatalf("busy %s dispatched a request: %#v", id, messages)
@@ -832,7 +832,7 @@ func TestPlayerModalsHaveOpaqueBoundedFrames(t *testing.T) {
 func assertPlayerModalFrame(t *testing.T, m *playerModel, id, kind string) {
 	t.Helper()
 	view := m.View()
-	rect, ok := m.ui.root.Frame().Rect(id)
+	rect, ok := m.ui.root.Frame().Rect(bloom.ID(id))
 	if !ok {
 		t.Fatalf("modal %q missing from frame", id)
 	}
@@ -865,7 +865,7 @@ func assertPlayerModalFrame(t *testing.T, m *playerModel, id, kind string) {
 		rowID, want = "source-0", "> wifi"
 	}
 	if rowID != "" {
-		row, ok := m.ui.root.Frame().Rect(rowID)
+		row, ok := m.ui.root.Frame().Rect(bloom.ID(rowID))
 		if !ok {
 			t.Fatalf("%s modal row missing", kind)
 		}
@@ -1020,7 +1020,7 @@ func assertPlayerLongUnicodeSpeakerIdentity(t *testing.T, width, height int, fir
 	m.openSpeakerChooser()
 	view := m.View()
 	for index, want := range []string{first.IPAddress, second.IPAddress} {
-		rect, ok := m.ui.root.Frame().Rect(fmt.Sprintf("speaker-%d", index))
+		rect, ok := m.ui.root.Frame().Rect(bloom.ID(fmt.Sprintf("speaker-%d", index)))
 		if !ok {
 			t.Fatalf("speaker %d row missing", index)
 		}
@@ -1049,7 +1049,7 @@ func assertPlayerLongUnicodeSpeakerIdentity(t *testing.T, width, height int, fir
 				}
 			}
 			view := m.View()
-			rect, ok := m.ui.root.Frame().Rect(test.id)
+			rect, ok := m.ui.root.Frame().Rect(bloom.ID(test.id))
 			if !ok {
 				t.Fatalf("modal %s missing", test.id)
 			}
@@ -1121,7 +1121,7 @@ func TestPlayerBottomPanesSeparatePlaybackAndVolume(t *testing.T) {
 				{"transport-next", "now"}, {"seek-back", "now"}, {"seek-next", "now"},
 				{"title-volume", "volume"}, {"volume", "volume"}, {"mute", "volume"},
 			} {
-				rect, ok := m.ui.root.Frame().Rect(test.id)
+				rect, ok := m.ui.root.Frame().Rect(bloom.ID(test.id))
 				parent := now
 				if test.pane == "volume" {
 					parent = volume
@@ -1250,7 +1250,7 @@ func TestPlayerVolumePaneShowsFailuresAndActions(t *testing.T) {
 	}
 	pane, _ := m.ui.root.Frame().Rect("volume-pane")
 	for _, id := range []string{"mute", "volume-retry", "volume-dismiss"} {
-		rect, ok := m.ui.root.Frame().Rect(id)
+		rect, ok := m.ui.root.Frame().Rect(bloom.ID(id))
 		if !ok || rect.Dx() == 0 || !rect.In(pane) {
 			t.Errorf("%s was not visible in the volume pane: %v", id, rect)
 		}
@@ -1468,7 +1468,7 @@ func TestPlayerWidePaneMouseActionsRemainVisible(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	m.View()
 	for _, id := range []string{"queue-repeat", "queue-shuffle", "discovery-action-[Favs]", "discovery-action-[>]"} {
-		rect, ok := m.ui.root.Frame().Rect(id)
+		rect, ok := m.ui.root.Frame().Rect(bloom.ID(id))
 		if !ok || rect.Dx() == 0 || rect.Dy() == 0 {
 			t.Errorf("mouse action %s is clipped: %v, %t", id, rect, ok)
 		}
@@ -1534,7 +1534,7 @@ func TestPlayerTitleDragStaysAtTargetAcrossFrames(t *testing.T) {
 			m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
 			view := m.View()
 			source, _ := m.ui.root.Frame().Rect("title-sources")
-			target, _ := m.ui.root.Frame().Rect("title-" + m.ui.arrangement.Order[2])
+			target, _ := m.ui.root.Frame().Rect(bloom.ID("title-" + m.ui.arrangement.Order[2]))
 			press := tea.MouseClickMsg{X: source.Min.X + 1, Y: source.Min.Y, Button: tea.MouseLeft}
 			view.OnMouse(press)
 			m.Update(press)
@@ -1609,9 +1609,9 @@ func TestPlayerPaneDragCancellation(t *testing.T) {
 				if bottom {
 					from, to, outside = playerBottomNowPlaying, playerBottomVolume, "sources"
 				}
-				source, _ := m.ui.root.Frame().Rect("title-" + from)
-				target, _ := m.ui.root.Frame().Rect("title-" + to)
-				otherRow, _ := m.ui.root.Frame().Rect("title-" + outside)
+				source, _ := m.ui.root.Frame().Rect(bloom.ID("title-" + from))
+				target, _ := m.ui.root.Frame().Rect(bloom.ID("title-" + to))
+				otherRow, _ := m.ui.root.Frame().Rect(bloom.ID("title-" + outside))
 				m.ui.searchActive = true
 				m.ui.search.Focus()
 				playerLayoutDragTestMouse(t, m, tea.MouseClickMsg{X: source.Min.X + 1, Y: source.Min.Y, Button: tea.MouseLeft})
@@ -1659,16 +1659,16 @@ func TestPlayerPaneDragInResponsiveLayouts(t *testing.T) {
 		t.Fatalf("view does not request drag and focus events: %+v", view)
 	}
 	from, to := playerPaneSources, playerPaneDiscover
-	source, _ := m.ui.root.Frame().Rect("title-" + from)
-	target, _ := m.ui.root.Frame().Rect("title-" + to)
+	source, _ := m.ui.root.Frame().Rect(bloom.ID("title-" + from))
+	target, _ := m.ui.root.Frame().Rect(bloom.ID("title-" + to))
 	playerLayoutDragTestMouse(t, m, tea.MouseClickMsg{X: source.Min.X + 1, Y: source.Min.Y, Button: tea.MouseLeft})
 	for _, dx := range []int{1, 2, 3} {
 		playerLayoutDragTestMouse(t, m, tea.MouseMotionMsg{X: target.Min.X + dx, Y: target.Min.Y + 2, Button: tea.MouseLeft})
 	}
 	playerLayoutDragTestMouse(t, m, tea.MouseReleaseMsg{X: target.Min.X + 3, Y: target.Min.Y + 2, Button: tea.MouseLeft})
 	settle()
-	moved, _ := m.ui.root.Frame().Rect("title-" + from)
-	other, _ := m.ui.root.Frame().Rect("title-" + to)
+	moved, _ := m.ui.root.Frame().Rect(bloom.ID("title-" + from))
+	other, _ := m.ui.root.Frame().Rect(bloom.ID("title-" + to))
 	if moved.Min.X <= other.Min.X {
 		t.Fatal("responsive layout ignored the reordered visible panes")
 	}
@@ -1688,7 +1688,7 @@ func TestPlayerResponsiveDeskReorderedAlternatePanesFillRow(t *testing.T) {
 			m.ui.pane = pane
 			m.ui.arrangement.Order = []string{ModeQueue, playerPaneDiscover, playerPaneSources}
 			m.View()
-			main, mainOK := m.ui.root.Frame().Rect("pane-" + pane)
+			main, mainOK := m.ui.root.Frame().Rect(bloom.ID("pane-" + pane))
 			source, sourceOK := m.ui.root.Frame().Rect("pane-sources")
 			if !mainOK || !sourceOK || main.Min.X != 0 || source.Max.X != m.width ||
 				main.Dx()+source.Dx()+1 != m.width {
@@ -1714,13 +1714,13 @@ func TestPlayerAlternatePaneTitlesDragUsingDockSlot(t *testing.T) {
 			m.ui.pane = pane
 			slot := m.ui.arrangement.Order[2]
 			m.View()
-			source, _ := m.ui.root.Frame().Rect("title-" + pane)
+			source, _ := m.ui.root.Frame().Rect(bloom.ID("title-" + pane))
 			target, _ := m.ui.root.Frame().Rect("title-sources")
 			playerLayoutDragTestMouse(t, m, tea.MouseClickMsg{X: source.Min.X + 1, Y: source.Min.Y, Button: tea.MouseLeft})
 			playerLayoutDragTestMouse(t, m, tea.MouseMotionMsg{X: target.Min.X + 1, Y: target.Min.Y + 2, Button: tea.MouseLeft})
 			playerLayoutDragTestMouse(t, m, tea.MouseReleaseMsg{X: target.Min.X + 1, Y: target.Min.Y + 2, Button: tea.MouseLeft})
 			settle()
-			moved, _ := m.ui.root.Frame().Rect("pane-" + pane)
+			moved, _ := m.ui.root.Frame().Rect(bloom.ID("pane-" + pane))
 			if m.ui.arrangement.Order[0] != slot || moved.Min.X != 0 {
 				t.Fatalf("alternate pane did not move its dock slot: %+v %v", m.ui.arrangement, moved)
 			}
@@ -1754,7 +1754,7 @@ func TestPlayerPaneDropGlidesUnlessReducedMotion(t *testing.T) {
 			}
 			// Reorder back and sample mid-glide.
 			source, _ = m.ui.root.Frame().Rect("title-sources")
-			target, _ = m.ui.root.Frame().Rect("title-" + m.ui.arrangement.Order[0])
+			target, _ = m.ui.root.Frame().Rect(bloom.ID("title-" + m.ui.arrangement.Order[0]))
 			playerLayoutDragTestMouse(t, m, tea.MouseClickMsg{X: source.Min.X + 1, Y: source.Min.Y, Button: tea.MouseLeft})
 			playerLayoutDragTestMouse(t, m, tea.MouseMotionMsg{X: target.Min.X + 2, Y: target.Min.Y, Button: tea.MouseLeft})
 			playerLayoutDragTestMouse(t, m, tea.MouseReleaseMsg{X: target.Min.X + 2, Y: target.Min.Y, Button: tea.MouseLeft})
@@ -2052,7 +2052,7 @@ func TestPlayerDiscoveryOfflineDisablesWritesButAllowsFavoritesRead(t *testing.T
 		}
 	}
 	for _, id := range []string{"discovery-action-[+Fav]", "discovery-action-[Open/Play]"} {
-		rect, ok := m.ui.root.Frame().Rect(id)
+		rect, ok := m.ui.root.Frame().Rect(bloom.ID(id))
 		if !ok {
 			t.Fatalf("action %s not visible", id)
 		}
@@ -2067,7 +2067,7 @@ func TestPlayerDiscoveryOfflineDisablesWritesButAllowsFavoritesRead(t *testing.T
 	_, command := m.Update(tea.KeyPressMsg{Code: 'v', Text: "v"})
 	messages := playerLayoutTestMessages(command)
 	if len(messages) != 1 {
-		focus, _ := m.ui.focus.Current()
+		focus := m.ui.focus.Current()
 		t.Fatalf("favorites read produced %d messages (focus=%q pane=%q)", len(messages), focus, m.ui.pane)
 	}
 	if scoped, ok := messages[0].(playerScopedMsg); !ok {
@@ -2201,7 +2201,7 @@ func TestPlayerDiscoveryUPnPDisablesUnsupportedActions(t *testing.T) {
 	}
 	view := m.View()
 	for _, id := range []string{"discovery-action-[Open/Play]", "discovery-action-[Favs]"} {
-		rect, ok := m.ui.root.Frame().Rect(id)
+		rect, ok := m.ui.root.Frame().Rect(bloom.ID(id))
 		if !ok {
 			t.Fatalf("missing action %s", id)
 		}
@@ -2328,7 +2328,7 @@ func TestPlayerDiscoveryPodcastActionsFromKeyboardMouseAndPalette(t *testing.T) 
 						label = "[b Back]"
 					}
 					view := m.View()
-					rect, ok := m.ui.root.Frame().Rect("discovery-action-" + label)
+					rect, ok := m.ui.root.Frame().Rect(bloom.ID("discovery-action-" + label))
 					if !ok {
 						t.Fatalf("missing action %s", label)
 					}

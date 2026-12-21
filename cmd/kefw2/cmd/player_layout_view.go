@@ -41,7 +41,7 @@ func playerModal(content bloom.Child) bloom.Child {
 		playerSurfaceColors{foreground: playerTextColor, background: playerSurfaceColor})
 }
 
-func playerModalLayer(id string, content bloom.Child) bloom.LayerNode {
+func playerModalLayer(id bloom.ID, content bloom.Child) bloom.LayerNode {
 	return bloom.Layer(playerModal(content)).ID(id).Modal().
 		Backdrop(fx.Recolor{Fg: playerMutedColor, Bg: playerSurfaceColor, Amount: 0.65}).
 		Shadow(2, 1, fx.Recolor{Fg: playerBorderColor, Bg: playerSurfaceColor}).
@@ -357,7 +357,7 @@ func (ui *playerLayoutUI) view(m *playerModel) tea.View {
 			if i >= 2 && i-2 < len(rows) {
 				index := rows[i-2]
 				node = node.Style(playerSelectionStyle(index == m.chooserIndex, true)).
-					ID(fmt.Sprintf("speaker-%d", index)).Focusable().On(on.Click(func() tea.Cmd {
+					ID(bloom.ID(fmt.Sprintf("speaker-%d", index))).Focusable().On(on.Click(func() tea.Cmd {
 					return func() tea.Msg { return playerChooseSpeakerMsg{index: index} }
 				}))
 			}
@@ -452,7 +452,7 @@ func playerArrangementFits(arrangement playerArrangement, width int) bool {
 // dockSlot uses Bloom layout animation so reordered panes glide into place.
 // Splitter drags stay unanimated so the divider follows the pointer exactly.
 func (ui *playerLayoutUI) dockSlot(id string, slot bloom.SlotNode) bloom.SlotNode {
-	slot = slot.ID("slot-" + id)
+	slot = slot.ID(bloom.ID("slot-" + id))
 	if ui.reduced || ui.drag == playerLayoutResize {
 		return slot
 	}
@@ -460,7 +460,7 @@ func (ui *playerLayoutUI) dockSlot(id string, slot bloom.SlotNode) bloom.SlotNod
 }
 
 func (ui *playerLayoutUI) framedPane(m *playerModel, pane string) bloom.Child {
-	return bloom.Box(playerFrameStyle(ui.paneActive(pane)), ui.paneView(m, pane)).ID("pane-" + pane)
+	return bloom.Box(playerFrameStyle(ui.paneActive(pane)), ui.paneView(m, pane)).ID(bloom.ID("pane-" + pane))
 }
 
 func (ui *playerLayoutUI) paneView(m *playerModel, pane string) bloom.Child {
@@ -487,7 +487,7 @@ func (ui *playerLayoutUI) paneView(m *playerModel, pane string) bloom.Child {
 	}
 	return bloom.Column(
 		bloom.Fixed(1, ui.title(m, pane)),
-		bloom.Fill(bloom.Text(content).ID(pane).Focusable().On(on.Click(func() tea.Cmd {
+		bloom.Fill(bloom.Text(content).ID(bloom.ID(pane)).Focusable().On(on.Click(func() tea.Cmd {
 			ui.pane = pane
 			return nil
 		}))),

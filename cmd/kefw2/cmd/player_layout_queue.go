@@ -120,12 +120,12 @@ func (ui *playerLayoutUI) queueView(m *playerModel) bloom.Child {
 		}
 		title = fmt.Sprintf("%s%s %s", marker, playing, watchText(title))
 		row := bloom.Row(
-			bloom.Fixed(2, bloom.Text("::").ID(fmt.Sprintf("queue-grip-%d", index)).
+			bloom.Fixed(2, bloom.Text("::").ID(bloom.ID(fmt.Sprintf("queue-grip-%d", index))).
 				On(on.Drag(func(event on.Event) tea.Cmd {
 					return ui.queueRowDrag(m, state, index, event)
 				}))),
 			bloom.Fill(bloom.Text(title).Style(playerSelectionStyle(index == uiIndex, ui.paneActive(ModeQueue))).
-				ID(fmt.Sprintf("queue-row-%d", index)).Focusable().On(
+				ID(bloom.ID(fmt.Sprintf("queue-row-%d", index))).Focusable().On(
 				on.Click(func() tea.Cmd { ui.pane, ui.queueIndex = ModeQueue, index; return nil }),
 				on.DoubleClick(func() tea.Cmd {
 					if !state.Ready {
@@ -219,7 +219,7 @@ func (ui *playerLayoutUI) queueRowDrag(m *playerModel, state playerQueueUIState,
 	}
 	drag := ui.queueDrag
 	for i := range drag.count {
-		rect, ok := ui.root.Frame().Rect(fmt.Sprintf("queue-row-%d", i))
+		rect, ok := ui.root.Frame().Rect(bloom.ID(fmt.Sprintf("queue-row-%d", i)))
 		if !ok {
 			continue
 		}

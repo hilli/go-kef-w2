@@ -109,7 +109,7 @@ func (ui *playerLayoutUI) settingsKey(m *playerModel, key tea.KeyPressMsg) bool 
 		ui.activateSetting(m, ui.settingsIndex)
 	}
 	if ui.settings && !ui.settingsLibrary {
-		ui.focus.Set(fmt.Sprintf("settings-%d", ui.settingsIndex))
+		ui.focus.Set(bloom.ID(fmt.Sprintf("settings-%d", ui.settingsIndex)))
 	}
 	return true
 }
@@ -148,7 +148,7 @@ func (ui *playerLayoutUI) librarySettingsKey(key tea.KeyPressMsg) bool {
 			generation: p.generation, request: p.state.request, offset: offset,
 		})
 	}
-	ui.focus.Set(fmt.Sprintf("settings-server-%d", ui.settingsServer))
+	ui.focus.Set(bloom.ID(fmt.Sprintf("settings-server-%d", ui.settingsServer)))
 	return true
 }
 
@@ -173,7 +173,7 @@ func (ui *playerLayoutUI) settingsView(m *playerModel) bloom.Child {
 		children = append(children, bloom.Fixed(1, bloom.Text(
 			fmt.Sprintf("%-32s %s", choice.label, choice.shortcut)).
 			Style(playerButtonStyle(ui.settingsIndex == index, choice.enabled)).
-			ID(fmt.Sprintf("settings-%d", index)).Focusable().On(on.Click(func() tea.Cmd {
+			ID(bloom.ID(fmt.Sprintf("settings-%d", index))).Focusable().On(on.Click(func() tea.Cmd {
 			ui.settingsIndex = index
 			ui.activateSetting(m, index)
 			return ui.takeOutbound()
@@ -258,7 +258,7 @@ func (ui *playerLayoutUI) librarySettingsView(m *playerModel) bloom.Child {
 		}
 		children = append(children, bloom.Fixed(1, bloom.Text(ansi.Truncate(label, width, "…")).
 			Style(playerButtonStyle(index == ui.settingsServer, playerUPnPOnServerList(p, index))).
-			ID(fmt.Sprintf("settings-server-%d", index)).Focusable().On(on.Click(func() tea.Cmd {
+			ID(bloom.ID(fmt.Sprintf("settings-server-%d", index))).Focusable().On(on.Click(func() tea.Cmd {
 			ui.settingsServer = index
 			ui.useSettingsServer(p, index)
 			return ui.takeOutbound()
@@ -267,7 +267,7 @@ func (ui *playerLayoutUI) librarySettingsView(m *playerModel) bloom.Child {
 	children = append(children, bloom.Fill(bloom.Text("")))
 	button := func(label string, message tea.Msg, enabled bool) bloom.Child {
 		return bloom.Fixed(len(label)+1, bloom.Text(label).Style(playerButtonStyle(false, enabled)).
-			ID("settings-"+label).On(on.Click(func() tea.Cmd {
+			ID(bloom.ID("settings-"+label)).On(on.Click(func() tea.Cmd {
 			if !enabled {
 				return nil
 			}

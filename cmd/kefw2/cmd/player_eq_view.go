@@ -91,11 +91,11 @@ func (ui *playerLayoutUI) eqKey(m *playerModel, key tea.KeyPressMsg) bool {
 	return true
 }
 
-func (e *playerEQUI) focusID() string {
+func (e *playerEQUI) focusID() bloom.ID {
 	if e.index < len(e.rows) {
-		return "eq-row-" + e.rows[e.index].Name
+		return bloom.ID("eq-row-" + e.rows[e.index].Name)
 	}
-	return []string{"eq-apply", "eq-reload", "eq-cancel"}[min(2, max(0, e.index-len(e.rows)))]
+	return []bloom.ID{"eq-apply", "eq-reload", "eq-cancel"}[min(2, max(0, e.index-len(e.rows)))]
 }
 
 func (ui *playerLayoutUI) eqView(m *playerModel) bloom.Child {
@@ -136,7 +136,7 @@ func (ui *playerLayoutUI) eqView(m *playerModel) bloom.Child {
 		bloom.Fixed(1, bloom.Text(watchText(message)).Style(playerHintStyle.Foreground(playerWarningColor)).Truncate().
 			ID("eq-status")),
 	)
-	button := func(id, label string, index int, enabled bool, action func()) bloom.Child {
+	button := func(id bloom.ID, label string, index int, enabled bool, action func()) bloom.Child {
 		return bloom.Fixed(len(label)+3, bloom.Text(label).Style(playerButtonStyle(e.index == index, enabled)).
 			ID(id).Focusable().On(on.Click(func() tea.Cmd {
 			if e.opened && e.epoch == epoch && m.generation == generation && enabled {
@@ -161,6 +161,7 @@ func (ui *playerLayoutUI) eqView(m *playerModel) bloom.Child {
 func (ui *playerLayoutUI) eqRow(m *playerModel, index int) bloom.Child {
 	e := ui.eq
 	row := e.rows[index]
+	rowID := bloom.ID("eq-row-" + row.Name)
 	epoch, generation := e.epoch, m.generation
 	enabled := e.editable(index)
 	label := row.Title
@@ -181,10 +182,10 @@ func (ui *playerLayoutUI) eqRow(m *playerModel, index int) bloom.Child {
 			return false
 		}
 		e.index = index
-		ui.focus.Set("eq-row-" + row.Name)
+		ui.focus.Set(rowID)
 		return true
 	}
-	button := func(id, text string, direction int) bloom.Child {
+	button := func(id bloom.ID, text string, direction int) bloom.Child {
 		return bloom.Fixed(4, bloom.Text(text).Style(playerButtonStyle(e.index == index, enabled)).
 			ID(id).On(on.Click(func() tea.Cmd {
 			if selectRow() {
@@ -196,7 +197,7 @@ func (ui *playerLayoutUI) eqRow(m *playerModel, index int) bloom.Child {
 	labelWidth := max(12, min(22, (m.width-10)/3))
 	parts := []bloom.Child{
 		bloom.Fixed(labelWidth, bloom.Text(marker+label).Style(playerSelectionStyle(e.index == index, true)).Truncate()),
-		button("eq-minus-"+row.Name, "[-]", -1),
+		button(bloom.ID("eq-minus-"+row.Name), "[-]", -1),
 	}
 	if row.Type == playerEQDouble || row.Type == playerEQInt {
 		width := max(4, min(14, m.width-labelWidth-36))
@@ -213,7 +214,7 @@ func (ui *playerLayoutUI) eqRow(m *playerModel, index int) bloom.Child {
 			return nil
 		}
 		parts = append(parts, bloom.Fixed(width+1, bloom.Text(strings.Repeat("=", filled)+strings.Repeat("-", width-filled)).
-			Style(playerButtonStyle(e.index == index, enabled)).ID("eq-slider-"+row.Name).
+			Style(playerButtonStyle(e.index == index, enabled)).ID(bloom.ID("eq-slider-"+row.Name)).
 			On(on.ClickAt(setPosition), on.Drag(setPosition))))
 	} else {
 		value := fmt.Sprint(e.value(row))
@@ -224,18 +225,18 @@ func (ui *playerLayoutUI) eqRow(m *playerModel, index int) bloom.Child {
 			}
 		}
 		parts = append(parts, bloom.Fixed(15, bloom.Text(watchText(value)).Style(playerButtonStyle(e.index == index, enabled)).
-			Truncate().ID("eq-value-"+row.Name).On(on.Click(func() tea.Cmd {
+			Truncate().ID(bloom.ID("eq-value-"+row.Name)).On(on.Click(func() tea.Cmd {
 			if selectRow() {
 				e.adjust(index, 1, nil)
 			}
 			return nil
 		}))))
 	}
-	parts = append(parts, button("eq-plus-"+row.Name, "[+]", 1))
+	parts = append(parts, button(bloom.ID("eq-plus-"+row.Name), "[+]", 1))
 	if row.Type == playerEQDouble || row.Type == playerEQInt {
 		parts = append(parts, bloom.Fill(bloom.Text(watchText(fmt.Sprintf("%v %s", e.value(row), row.Unit))).Truncate()))
 	}
-	return bloom.Row(parts...).ID("eq-row-" + row.Name).Focusable().On(on.Click(func() tea.Cmd {
+	return bloom.Row(parts...).ID(rowID).Focusable().On(on.Click(func() tea.Cmd {
 		selectRow()
 		return nil
 	}))

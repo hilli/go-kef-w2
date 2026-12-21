@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"bloomfx.dev/bloom"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -353,7 +354,7 @@ func TestPlayerEQModalMouseKeyboardAndCompactLayout(t *testing.T) {
 		m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
 		view := m.View()
 		for _, id := range []string{"eq-apply", "eq-reload", "eq-cancel", "eq-plus-trebleAmount"} {
-			rect, ok := m.ui.root.Frame().Rect(id)
+			rect, ok := m.ui.root.Frame().Rect(bloom.ID(id))
 			if !ok || rect.Dy() != 1 || rect.Min.Y < 0 || rect.Max.Y > size[1] {
 				t.Fatalf("EQ control %s clipped at %v", id, size)
 			}

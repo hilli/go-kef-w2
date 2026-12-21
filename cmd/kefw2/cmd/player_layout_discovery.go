@@ -191,7 +191,7 @@ func (ui *playerLayoutUI) discoveryView(m *playerModel) bloom.Child {
 		}
 		node := bloom.Text(label).
 			Style(playerSelectionStyle(index == p.selection, ui.paneActive(playerPaneDiscover))).
-			ID(fmt.Sprintf("discovery-row-%d", index)).Focusable().On(
+			ID(bloom.ID(fmt.Sprintf("discovery-row-%d", index))).Focusable().On(
 			on.Click(func() tea.Cmd {
 				ui.pane = playerPaneDiscover
 				return playerScopedCmd(generation, playerMessage(playerDiscoverySelectMsg{
@@ -294,14 +294,13 @@ func (ui *playerLayoutUI) discoverySearch() bloom.Child {
 }
 
 type playerSearchField struct {
-	bloom.NoView
 	ui *playerLayoutUI
 }
 
 func (field playerSearchField) Layout(ctx bloom.Context) bloom.Child {
 	ui := field.ui
 	input := ui.search
-	input.SetWidth(max(1, ctx.Width-8))
+	input.SetWidth(max(1, ctx.Width()-8))
 	if ui.discovery != nil && ui.discovery.presentation().service == playerDiscoveryUPnP {
 		input.Placeholder = "Search your UPnP library (artist:\"…\" album:\"…\")"
 	}
@@ -317,7 +316,7 @@ func (ui *playerLayoutUI) discoveryActions(p playerDiscoveryPresentation) bloom.
 	gen, request, index := p.generation, p.state.request, p.selection
 	button := func(label string, message tea.Msg) bloom.Child {
 		return bloom.Fixed(len(label)+1, bloom.Text(label).Style(playerButtonStyle(false, message != nil)).
-			ID("discovery-action-"+label).On(on.Click(func() tea.Cmd {
+			ID(bloom.ID("discovery-action-"+label)).On(on.Click(func() tea.Cmd {
 			if message == nil {
 				return nil
 			}
@@ -398,14 +397,15 @@ func playerDiscoveryIsBrowsable(p playerDiscoveryPresentation, item kefw2.Conten
 
 func (ui *playerLayoutUI) discoveryServiceButton(label string, service playerDiscoveryService, generation uint64) bloom.Child {
 	p := ui.discovery.presentation()
+	id := bloom.ID("service-" + string(service))
 	if p.service == service {
 		label = "[" + label + "]"
 	} else {
 		label = " " + label + " "
 	}
 	return bloom.Fixed(len(label)+1, bloom.Text(label).
-		Style(playerButtonStyle(ui.focus.Is("service-"+string(service)) || p.service == service, true)).
-		ID("service-"+string(service)).Focusable().On(on.Click(func() tea.Cmd {
+		Style(playerButtonStyle(ui.focus.Is(id) || p.service == service, true)).
+		ID(id).Focusable().On(on.Click(func() tea.Cmd {
 		ui.pane = playerPaneDiscover
 		ui.search.Blur()
 		ui.searchActive = false
@@ -443,7 +443,7 @@ func playerUPnPOnServerList(p playerDiscoveryPresentation, index int) bool {
 var playerUPnPSpinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 // upnpSetupCard guides UPnP server choice and index building; it is empty for other services.
-func (ui *playerLayoutUI) upnpSetupCard(p playerDiscoveryPresentation, id string) []bloom.Child {
+func (ui *playerLayoutUI) upnpSetupCard(p playerDiscoveryPresentation, id bloom.ID) []bloom.Child {
 	if p.service != playerDiscoveryUPnP {
 		return nil
 	}

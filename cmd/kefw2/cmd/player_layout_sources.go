@@ -146,7 +146,7 @@ func (ui *playerLayoutUI) sourcesView(m *playerModel) bloom.Child {
 		activate := func() tea.Cmd {
 			return ui.activateSourceNav(generation, epoch, ready, current, item)
 		}
-		row := bloom.Text(label).Style(style).Truncate().ID(fmt.Sprintf("source-nav-%d", index)).Focusable().On(
+		row := bloom.Text(label).Style(style).Truncate().ID(bloom.ID(fmt.Sprintf("source-nav-%d", index))).Focusable().On(
 			on.Click(func() tea.Cmd {
 				ui.pane, ui.sourceNavIndex = playerPaneSources, i
 				ui.focus.Set(playerPaneSources)
