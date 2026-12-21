@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-21
+
+### Fixed
+
+- Restore the interactive player's build with Bloom alpha.18 without changing keyboard or mouse controls.
+
+### Changed
+
+- Update Go dependencies and release workflow actions.
+- Require Go build, test, and lint checks before merging pull requests into `main`.
+
 ## [0.6.0] - 2026-12-13
 
 ### Added
@@ -551,7 +562,8 @@ Implemented by: `Source`, `SpeakerStatus`, `CableMode`
 
 7. **Update player ID field access**: If you access `playId.SystemMemberId`, change it to `playId.SystemMemberID`.
 
-[Unreleased]: https://github.com/hilli/go-kef-w2/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/hilli/go-kef-w2/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/hilli/go-kef-w2/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/hilli/go-kef-w2/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/hilli/go-kef-w2/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/hilli/go-kef-w2/compare/v0.4.1...v0.4.2
