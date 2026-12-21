@@ -134,7 +134,7 @@ func (ui *playerLayoutUI) paletteView(m *playerModel) bloom.Child {
 			"  " + command.shortcut
 		children = append(children, bloom.Fixed(1, bloom.Text(text).
 			Style(playerButtonStyle(index == ui.paletteIndex, command.disabled == "")).
-			ID("palette-"+command.id).On(on.Click(func() tea.Cmd {
+			ID(bloom.ID("palette-"+command.id)).On(on.Click(func() tea.Cmd {
 			ui.paletteIndex = index
 			ui.activatePalette(m, command.id)
 			return ui.takeOutbound()
@@ -167,7 +167,7 @@ func (ui *playerLayoutUI) paletteCommands(m *playerModel) []playerPaletteCommand
 	navigate := func(pane string) {
 		ui.setFullNowPlaying(false)
 		ui.pane = pane
-		ui.focus.Set(pane)
+		ui.focus.Set(bloom.ID(pane))
 	}
 	add("settings", "Settings: open", "Ctrl+,", true, "", ui.openSettings)
 	add("eq", "Equalizer: adjust the active input", "E", ui.eq != nil,
@@ -227,7 +227,7 @@ func (ui *playerLayoutUI) paletteCommands(m *playerModel) []playerPaletteCommand
 	add("dock-queue", "Layout: show queue or details in the right pane", "p then d", true, "", func() {
 		ui.setFullNowPlaying(false)
 		ui.toggleQueueDock()
-		ui.focus.Set(ui.pane)
+		ui.focus.Set(bloom.ID(ui.pane))
 	})
 	add("motion", "Settings: toggle reduced motion", "Settings > Enter", true, "", func() { ui.reduced = !ui.reduced })
 	if ui.discovery != nil {

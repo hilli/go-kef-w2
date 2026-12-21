@@ -36,7 +36,7 @@ const (
 
 type playerLayoutUI struct {
 	root                *bloom.Root
-	focus               bloom.Focus[string]
+	focus               bloom.Focus
 	path                string
 	width               int
 	arrangement         playerArrangement
@@ -425,7 +425,7 @@ func (ui *playerLayoutUI) key(m *playerModel, key tea.KeyPressMsg) bool {
 			ui.toggleQueueDock()
 			ui.menu = false
 			ui.focus.Pop()
-			ui.focus.Set(ui.pane)
+			ui.focus.Set(bloom.ID(ui.pane))
 		case "1", "2", "3", "4", "5":
 			choices := ui.paneChoices()
 			index := int(key.Code - '1')
@@ -433,7 +433,7 @@ func (ui *playerLayoutUI) key(m *playerModel, key tea.KeyPressMsg) bool {
 				ui.pane = choices[index]
 				ui.menu = false
 				ui.focus.Pop()
-				ui.focus.Set(ui.pane)
+				ui.focus.Set(bloom.ID(ui.pane))
 			}
 		}
 		return true
@@ -459,7 +459,7 @@ func (ui *playerLayoutUI) key(m *playerModel, key tea.KeyPressMsg) bool {
 	}
 	if key.Code == tea.KeyEnter && ui.focus.Is("details-open") {
 		ui.pane = playerPaneDetails
-		ui.focus.Set(ui.pane)
+		ui.focus.Set(playerPaneDetails)
 		return true
 	}
 	if key.Code == tea.KeyEnter && ui.focus.Is("panes-open") {
@@ -477,7 +477,7 @@ func (ui *playerLayoutUI) key(m *playerModel, key tea.KeyPressMsg) bool {
 		return true
 	}
 	if key.Code == tea.KeyEnter && ui.discovery != nil {
-		focus, _ := ui.focus.Current()
+		focus := string(ui.focus.Current())
 		switch focus {
 		case "service-radio", "service-podcast", "service-upnp":
 			p := ui.discovery.presentation()
@@ -495,9 +495,9 @@ func (ui *playerLayoutUI) key(m *playerModel, key tea.KeyPressMsg) bool {
 	if ui.controls != nil && ui.controlsKey(m, key) {
 		return true
 	}
-	focusID, focused := ui.focus.Current()
+	focusID := string(ui.focus.Current())
 	// Pane keys never act on panes hidden by the too-small view.
-	paneFocused := !playerTerminalTooSmall(m) && (!focused || focusID == ui.pane || strings.HasPrefix(focusID, "queue-row-") ||
+	paneFocused := !playerTerminalTooSmall(m) && (focusID == "" || focusID == ui.pane || strings.HasPrefix(focusID, "queue-row-") ||
 		strings.HasPrefix(focusID, "discovery-row-") || strings.HasPrefix(focusID, "source-nav-"))
 	if paneFocused && ui.pane == playerPaneSources && ui.sourceNavKey(m, key) {
 		return true
@@ -561,8 +561,8 @@ func (ui *playerLayoutUI) key(m *playerModel, key tea.KeyPressMsg) bool {
 				ids = append(ids, "volume-dismiss")
 			}
 		}
-		current, ok := ui.focus.Current()
-		if !ok {
+		current := string(ui.focus.Current())
+		if current == "" {
 			current = ui.pane
 		}
 		i := slices.Index(ids, current)
@@ -570,7 +570,7 @@ func (ui *playerLayoutUI) key(m *playerModel, key tea.KeyPressMsg) bool {
 		if slices.Contains(ui.arrangement.Order, next) {
 			ui.pane = next
 		}
-		ui.focus.Set(next)
+		ui.focus.Set(bloom.ID(next))
 		if next == "search" {
 			ui.pane = playerPaneDiscover
 			ui.searchActive = true
@@ -581,14 +581,14 @@ func (ui *playerLayoutUI) key(m *playerModel, key tea.KeyPressMsg) bool {
 		return true
 	case "alt+1", "alt+2", "alt+3":
 		ui.pane = ui.arrangement.Order[int(key.Code-'1')]
-		ui.focus.Set(ui.pane)
+		ui.focus.Set(bloom.ID(ui.pane))
 		return true
 	case "Q":
 		ui.toggleQueue()
 		return true
 	case "i":
 		ui.pane = playerPaneDetails
-		ui.focus.Set(ui.pane)
+		ui.focus.Set(playerPaneDetails)
 		return true
 	case KeyEsc:
 		if len(ui.notices) > 0 {
@@ -689,7 +689,7 @@ func (ui *playerLayoutUI) toggleQueue() {
 	} else {
 		ui.pane = ModeQueue
 	}
-	ui.focus.Set(ui.pane)
+	ui.focus.Set(bloom.ID(ui.pane))
 }
 
 // queueDocked reports whether the right-hand pane shows the queue rather
@@ -741,12 +741,11 @@ func (ui *playerLayoutUI) controlsKey(m *playerModel, key tea.KeyPressMsg) bool 
 	generation := m.generation
 	epoch := ui.controls.State().epoch
 	if key.Code == tea.KeyEnter {
-		id, _ := ui.focus.Current()
-		switch id {
+		switch ui.focus.Current() {
 		case "source-open":
 			ui.openSource()
 			return true
-		case string(playerControlPrevious):
+		case bloom.ID(playerControlPrevious):
 			ui.sendTransport(generation, playerControlPrevious)
 			return true
 		case playerFocusPlayPause:
@@ -1057,8 +1056,8 @@ func (ui *playerLayoutUI) title(m *playerModel, pane string) bloom.Child {
 		title = ":: MOVE " + strings.ToUpper(pane)
 	}
 	style := playerTitleStyle(ui.paneActive(pane))
-	node := bloom.Text(title).Style(style).Truncate().ID("title-"+pane).Focusable().On(
-		on.Click(func() tea.Cmd { ui.pane = pane; ui.focus.Set(pane); return nil }),
+	node := bloom.Text(title).Style(style).Truncate().ID(bloom.ID("title-"+pane)).Focusable().On(
+		on.Click(func() tea.Cmd { ui.pane = pane; ui.focus.Set(bloom.ID(pane)); return nil }),
 		on.DoubleClick(func() tea.Cmd { ui.pane = pane; ui.zoomPane(); return nil }),
 	)
 	if slices.Contains(ui.arrangement.Order, ui.layoutPane(pane)) {
@@ -1125,9 +1124,9 @@ func (ui *playerLayoutUI) layoutPane(pane string) string {
 
 func (ui *playerLayoutUI) paneBounds(pane string) (image.Rectangle, bool) {
 	if pane == playerBottomNowPlaying || pane == playerBottomVolume {
-		return ui.root.Frame().Rect(pane + "-pane")
+		return ui.root.Frame().Rect(bloom.ID(pane + "-pane"))
 	}
-	if rect, ok := ui.root.Frame().Rect("pane-" + pane); ok {
+	if rect, ok := ui.root.Frame().Rect(bloom.ID("pane-" + pane)); ok {
 		return rect, true
 	}
 	if pane == ModeQueue {
@@ -1160,7 +1159,7 @@ func (ui *playerLayoutUI) beginTitleDrag(pane string) bool {
 	ui.dragBase = playerCopyArrangement(ui.arrangement)
 	ui.preview = playerCopyArrangement(ui.arrangement)
 	if bottom {
-		focus := playerBottomVolume
+		var focus bloom.ID = playerBottomVolume
 		if pane == playerBottomNowPlaying {
 			focus = playerFocusPlayPause
 		}
@@ -1169,13 +1168,13 @@ func (ui *playerLayoutUI) beginTitleDrag(pane string) bool {
 		ui.search.Blur()
 		ui.searchActive = false
 		ui.pane = pane
-		ui.focus.Set(pane)
+		ui.focus.Set(bloom.ID(pane))
 	}
 	return true
 }
 
 func (ui *playerLayoutUI) divider(m *playerModel, pane, right string) bloom.Child {
-	return bloom.Text("│").Style(playerHintStyle).ID("divider-" + pane).On(on.Drag(func(e on.Event) tea.Cmd {
+	return bloom.Text("│").Style(playerHintStyle).ID(bloom.ID("divider-" + pane)).On(on.Drag(func(e on.Event) tea.Cmd {
 		if e.Msg == nil || ui.pointerModal(m) || ui.dragBlocked {
 			ui.cancel()
 			return nil

@@ -23,9 +23,8 @@ const (
 )
 
 func (ui *playerLayoutUI) bottomFocus() string {
-	id, _ := ui.focus.Current()
-	switch id {
-	case string(playerControlPrevious), playerFocusPlayPause, playerFocusStop, "transport-next", "seek-back", "seek-next",
+	switch ui.focus.Current() {
+	case bloom.ID(playerControlPrevious), playerFocusPlayPause, playerFocusStop, "transport-next", "seek-back", "seek-next",
 		"controls-dismiss", playerNowPlayingToggle:
 		return playerBottomNowPlaying
 	case "mute", "volume", "volume-retry", "volume-dismiss":
@@ -35,18 +34,18 @@ func (ui *playerLayoutUI) bottomFocus() string {
 	}
 }
 
-func (ui *playerLayoutUI) focusBottom(id string) {
+func (ui *playerLayoutUI) focusBottom(id bloom.ID) {
 	ui.search.Blur()
 	ui.searchActive = false
 	ui.focus.Set(id)
 }
 
-func (ui *playerLayoutUI) bottomTitle(m *playerModel, pane, label, focus string) bloom.Child {
+func (ui *playerLayoutUI) bottomTitle(m *playerModel, pane, label string, focus bloom.ID) bloom.Child {
 	style := playerTitleStyle(ui.bottomFocus() == pane)
 	if ui.drag == playerLayoutMove && ui.dragPane == pane {
 		label = "MOVE " + label
 	}
-	return bloom.Text(":: "+label).Style(style).Truncate().ID("title-"+pane).Focusable().On(
+	return bloom.Text(":: "+label).Style(style).Truncate().ID(bloom.ID("title-"+pane)).Focusable().On(
 		on.Click(func() tea.Cmd { ui.focusBottom(focus); return nil }),
 		on.Drag(func(event on.Event) tea.Cmd { return ui.dragTitle(m, pane, event) }),
 	)
@@ -62,7 +61,7 @@ func (ui *playerLayoutUI) bottomRow(now, volume bloom.Child, volumeWidth int) bl
 }
 
 func (ui *playerLayoutUI) bottomFrame(pane string, content bloom.Child) bloom.Child {
-	return bloom.Box(playerFrameStyle(ui.bottomFocus() == pane), content).ID(pane + "-pane")
+	return bloom.Box(playerFrameStyle(ui.bottomFocus() == pane), content).ID(bloom.ID(pane + "-pane"))
 }
 
 func (ui *playerLayoutUI) controlsStateForView(m *playerModel) playerControlsUIState {
@@ -210,7 +209,7 @@ func (ui *playerLayoutUI) transportControls(
 ) (bloom.Child, bloom.Child) {
 	generation, epoch := m.generation, state.epoch
 	buttonWidth := 0
-	control := func(id, label string, message tea.Msg, action playerControlAction) bloom.Child {
+	control := func(id bloom.ID, label string, message tea.Msg, action playerControlAction) bloom.Child {
 		reason := ""
 		if !state.ready || state.confirmed == nil {
 			reason = "speaker status unavailable"
@@ -232,7 +231,7 @@ func (ui *playerLayoutUI) transportControls(
 			return playerScopedCmd(generation, playerMessage(message))
 		})))
 	}
-	button := func(id, label string, message tea.Msg) bloom.Child {
+	button := func(id bloom.ID, label string, message tea.Msg) bloom.Child {
 		width := ansi.StringWidth(label)
 		buttonWidth += width
 		return bloom.Fixed(width, bloom.Text(label).
@@ -252,7 +251,7 @@ func (ui *playerLayoutUI) transportControls(
 			playerControlDismissErrorRequest{generation: generation, epoch: epoch}))
 	}
 	playbackButtons = append(playbackButtons,
-		control(string(playerControlPrevious), "[<<]", playerTransportRequest{generation: generation, epoch: epoch, action: playerControlPrevious}, playerControlPrevious),
+		control(bloom.ID(playerControlPrevious), "[<<]", playerTransportRequest{generation: generation, epoch: epoch, action: playerControlPrevious}, playerControlPrevious),
 		control(playerFocusPlayPause, playLabel, playerTransportRequest{generation: generation, epoch: epoch, action: playerControlPlayPause}, playerControlPlayPause),
 		control(playerFocusStop, "[Stop]", playerTransportRequest{generation: generation, epoch: epoch, action: playerControlStop}, playerControlStop),
 		control("transport-next", "[>>]", playerTransportRequest{generation: generation, epoch: epoch, action: playerControlNext}, playerControlNext),
@@ -296,8 +295,8 @@ func playerVolumeLabel(state playerControlsUIState, snapshot *statusSnapshot) st
 
 func (ui *playerLayoutUI) volumeView(
 	m *playerModel, state playerControlsUIState, paneWidth int,
-	control func(string, string, tea.Msg, playerControlAction) bloom.Child,
-	button func(string, string, tea.Msg) bloom.Child,
+	control func(bloom.ID, string, tea.Msg, playerControlAction) bloom.Child,
+	button func(bloom.ID, string, tea.Msg) bloom.Child,
 ) bloom.Child {
 	generation, epoch := m.generation, state.epoch
 	snapshot := ui.confirmedSnapshot(m)
@@ -422,7 +421,7 @@ func (ui *playerLayoutUI) sourceChooser(m *playerModel) bloom.Child {
 			line += " — unsupported or availability unknown for this model"
 		}
 		children = append(children, bloom.Fixed(1, bloom.Text(line).Style(playerSelectionStyle(i == ui.sourceIndex, true)).
-			ID(fmt.Sprintf("source-%d", i)).Focusable().
+			ID(bloom.ID(fmt.Sprintf("source-%d", i))).Focusable().
 			On(on.Click(func() tea.Cmd { ui.sourceIndex = i; return nil }))))
 	}
 	children = append(children, bloom.Fixed(1, bloom.Text("[Switch]   Enter switch · Esc cancel").

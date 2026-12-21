@@ -15,8 +15,9 @@ func (ui *playerLayoutUI) paneMenu() bloom.Child {
 	children := make([]bloom.Child, 0, len(choices)+7)
 	children = append(children, bloom.Fixed(1, bloom.Text("PANE MENU")))
 	option := func(label string, action func()) bloom.Child {
-		return bloom.Fixed(1, playerHint(label).Style(playerButtonStyle(ui.focus.Is("menu-"+label), true)).
-			ID("menu-"+label).Focusable().On(on.Click(func() tea.Cmd {
+		id := bloom.ID("menu-" + label)
+		return bloom.Fixed(1, playerHint(label).Style(playerButtonStyle(ui.focus.Is(id), true)).
+			ID(id).Focusable().On(on.Click(func() tea.Cmd {
 			action()
 			return nil
 		})))
@@ -38,7 +39,7 @@ func (ui *playerLayoutUI) paneMenu() bloom.Child {
 		ui.toggleQueueDock()
 		ui.menu = false
 		ui.focus.Pop()
-		ui.focus.Set(ui.pane)
+		ui.focus.Set(bloom.ID(ui.pane))
 	}))
 
 	for i, pane := range choices {
@@ -47,7 +48,7 @@ func (ui *playerLayoutUI) paneMenu() bloom.Child {
 			ui.pane = name
 			ui.menu = false
 			ui.focus.Pop()
-			ui.focus.Set(name)
+			ui.focus.Set(bloom.ID(name))
 		}))
 	}
 	children = append(children, bloom.Fixed(1, playerHint("Esc closes · arrows preview · Enter commits")))

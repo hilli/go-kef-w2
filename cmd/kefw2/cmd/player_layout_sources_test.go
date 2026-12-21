@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"bloomfx.dev/bloom"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -116,7 +117,7 @@ func TestPlayerSourcesBrowseWiFiLoadsDiscover(t *testing.T) {
 				var command tea.Cmd
 				if mouse {
 					var ok bool
-					command, ok = m.ui.root.Click(fmt.Sprintf("source-nav-%d", m.ui.sourceNavIndex))
+					command, ok = m.ui.root.Click(bloom.ID(fmt.Sprintf("source-nav-%d", m.ui.sourceNavIndex)))
 					if !ok {
 						t.Fatal("browse entry is not clickable")
 					}
@@ -192,7 +193,7 @@ func TestPlayerSourcesMouseSelectionAndCapturedStandby(t *testing.T) {
 		t.Fatal("Off / Standby is missing")
 	}
 	m.View()
-	click, ok := m.ui.root.Click(fmt.Sprintf("source-nav-%d", index))
+	click, ok := m.ui.root.Click(bloom.ID(fmt.Sprintf("source-nav-%d", index)))
 	if !ok {
 		t.Fatal("Off / Standby is not mouse accessible")
 	}
@@ -338,19 +339,19 @@ func TestPlayerDisabledControlFocusRemainsVisibleWithoutMovingNeighbors(t *testi
 	m := playerSourcesTestModel(t, 140, 30)
 	m.View()
 	before, _ := m.ui.root.Frame().Rect(playerFocusPlayPause)
-	m.ui.focus.Set(string(playerControlPrevious))
+	m.ui.focus.Set(bloom.ID(playerControlPrevious))
 	m.View()
 	after, _ := m.ui.root.Frame().Rect(playerFocusPlayPause)
 	if before != after {
 		t.Fatalf("focusing a disabled control moved its neighbor: %v -> %v", before, after)
 	}
-	focused := playerNodeCells(t, m, string(playerControlPrevious))
+	focused := playerNodeCells(t, m, bloom.ID(playerControlPrevious))
 	if focused[0].Style.Underline == 0 {
 		t.Fatal("disabled keyboard control lost its visible focus cue")
 	}
 }
 
-func playerNodeCells(t *testing.T, m *playerModel, id string) []uv.Cell {
+func playerNodeCells(t *testing.T, m *playerModel, id bloom.ID) []uv.Cell {
 	t.Helper()
 	rect, ok := m.ui.root.Frame().Rect(id)
 	if !ok || rect.Dx() == 0 || rect.Dy() == 0 {

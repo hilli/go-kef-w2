@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"bloomfx.dev/bloom"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
@@ -250,7 +251,7 @@ func checkFullNowPlayingArtworkBounds(t *testing.T, m *playerModel) {
 		t.Fatalf("resized full-screen art %v did not fit the screen", rect)
 	}
 	frame := m.ui.root.Frame()
-	for _, id := range []string{"transport", playerNowPlayingToggle, playerFocusPlayPause} {
+	for _, id := range []bloom.ID{"transport", playerNowPlayingToggle, playerFocusPlayPause} {
 		if bounds, ok := frame.Rect(id); !ok || rect.Overlaps(bounds) {
 			t.Fatalf("resize hid %s or overlapped it with artwork %v", id, rect)
 		}

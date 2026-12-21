@@ -118,7 +118,7 @@ func TestPlayerSettingsMouseAndCompactView(t *testing.T) {
 		t.Fatal("speaker setting did not transfer to speaker chooser")
 	}
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
-	if m.ui.focus.Scope() != nil {
+	if !m.ui.focus.Scope().IsZero() {
 		t.Fatal("speaker chooser left an orphaned settings focus scope")
 	}
 }
